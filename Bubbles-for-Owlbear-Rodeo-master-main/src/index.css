@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 👑 徹底隱藏全域的白色捲動條 (包含 html 與 body) */
+html, body {
+  scrollbar-width: none; /* 支援 Firefox */
+  -ms-overflow-style: none; /* 支援 IE and Edge */
+  background-color: transparent; /* 避免視窗邊緣出現白底 */
+}
+
+html::-webkit-scrollbar, body::-webkit-scrollbar {
+  display: none; /* 支援 Chrome, Safari, Edge, Opera */
+}
+
+/* 隱藏滾動條但保持滾動功能 (給內部區塊使用) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 徹底隱藏 Number Input 的上下箭頭 */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "厚重卷軸",
+  "version": "1.9.13",
+  "manifest_version": 2,
+  "author": "Seamus Finlayson",
+  "homepage_url": "https://scrollandroll.netlify.app",
+  "icon": "/logo.png",
+  "background_url": "/src/background/background.html",
+  "description": "資訊與分類!",
+  "action": {
+    "title": "厚重卷軸",
+    "icon": "/status.svg",
+    "popover": "/src/action/action.html",
+    "height": 522,
+    "width": 450
+  }
+}
