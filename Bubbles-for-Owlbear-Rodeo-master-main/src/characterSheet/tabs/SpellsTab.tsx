@@ -253,7 +253,8 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
           onClick={(e) => {
             e.stopPropagation();
             playClickSound();
-            updateTokenArrayItem(SPELLS_METADATA_ID, spell.id, { isConcentrating: !spell.isConcentrating });
+            // Pass the entire object along with the toggled state
+            updateTokenArrayItem(SPELLS_METADATA_ID, spell.id, { ...spell, isConcentrating: !spell.isConcentrating });
           }}
           className={cn(
             "absolute bottom-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 transition-all shadow-sm z-10 cursor-pointer border",

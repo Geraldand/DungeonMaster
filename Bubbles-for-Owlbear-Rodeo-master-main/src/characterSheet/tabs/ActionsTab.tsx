@@ -114,10 +114,8 @@ export default function ActionsTab() {
     else deleteTokenArrayItem(ACTIONS_METADATA_ID, id); // 改用這個
   };
   const handleUpdateSingleAction = (updatedAct: CustomAction) => {
-    updateTokenArrayItem(ACTIONS_METADATA_ID, updatedAct.id, {
-      isRestUsed: updatedAct.isRestUsed,
-      restState: updatedAct.restState
-    });
+    // Pass the entire object to prevent data loss during optimistic updates
+    updateTokenArrayItem(ACTIONS_METADATA_ID, updatedAct.id, updatedAct);
   };
 
   const handleDragEnd = (event: DragEndEvent, groupKey: string, subsetActions: CustomAction[]) => {

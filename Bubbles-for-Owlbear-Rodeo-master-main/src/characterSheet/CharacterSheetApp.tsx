@@ -40,8 +40,10 @@ const getMetadataHash = (item: any) => {
     getPluginId("currency")
   ];
   const extracted: Record<string, any> = {};
-  for (const key of relevantKeys) {
-    if (item.metadata[key] !== undefined) {
+  
+  // Include dynamically generated flat keys in the hash calculation
+  for (const key of Object.keys(item.metadata)) {
+    if (relevantKeys.some(rk => key.startsWith(rk))) {
       extracted[key] = item.metadata[key];
     }
   }
@@ -255,7 +257,9 @@ export default function CharacterSheetApp({
       const targetIndex = currentArray.findIndex(x => x.id === itemId);
       
       if (targetIndex !== -1) {
-        const updatedItem = { ...currentArray[targetIndex], ...updates };
+        // Merge using flatKey data first to ensure no properties are lost
+        const existingLocal = (newMetadata[flatKey] as object) || currentArray[targetIndex] || {};
+        const updatedItem = { ...existingLocal, ...updates };
         currentArray[targetIndex] = updatedItem;
         newMetadata[storageKey] = currentArray;
         newMetadata[flatKey] = updatedItem;

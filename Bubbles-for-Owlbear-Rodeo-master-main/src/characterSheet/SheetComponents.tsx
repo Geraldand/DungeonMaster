@@ -234,7 +234,8 @@ export function SmoothSlider({ t, isReadOnly, updateTokenArrayItem }: any) {
 
   const handleCommit = () => {
     playClickSound();
-    updateTokenArrayItem("trackers", t.id, { current: localVal });
+    // Pass the entire object
+    updateTokenArrayItem("trackers", t.id, { ...t, current: localVal });
   };
 
   return (
@@ -472,7 +473,8 @@ export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, 
       const newInv = inventory.map((i: any) => i.id === linkedItem.id ? { ...i, quantity: newVal } : i);
       updateTokenData("inventory", newInv);
     } else {
-      updateTokenArrayItem("trackers", t.id, { current: newVal });
+      // Pass the entire object
+      updateTokenArrayItem("trackers", t.id, { ...t, current: newVal });
     }
   };
 
