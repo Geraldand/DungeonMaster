@@ -22,6 +22,8 @@ import { getName, NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
 import { Settings } from "@/metadataHelpers/settingMetadataHelpers";
 import getGlobalSettings from "./getGlobalSettings";
 
+const SHOP_EVENT_CHANNEL = "com.yourname.character-sheet-extension/shop-events";
+
 let itemsLast: Image[] = [];
 let settings: Settings = {
   verticalOffset: 0, barAtTop: false, showBars: false, segments: 0, nameTags: false,
@@ -98,10 +100,8 @@ async function startCallbacks() {
       }
     }),
     OBR.scene.items.onChange((itemsFromCallback) => {
-      // Clear previous timeout to debounce the event
       if (itemChangeTimeout) clearTimeout(itemChangeTimeout);
 
-      // Execute logic after 100ms of inactivity to prevent performance drop during dragging
       itemChangeTimeout = setTimeout(async () => {
         const imagesFromCallback: Image[] = [];
         for (const item of itemsFromCallback) {
@@ -118,11 +118,102 @@ async function startCallbacks() {
         const sceneDpi = await OBR.scene.grid.getDpi();
         await syncAttachments(changedItems, role, sceneDpi);
       }, 100);
+    }),
+    OBR.broadcast.onMessage(SHOP_EVENT_CHANNEL, async (message) => {
+      const data = message.data as any;
+      if (!data || !data.success) return;
+      
+      const myConnectionId = await OBR.player.getConnectionId();
+      if (data.targetConnectionId && data.targetConnectionId !== myConnectionId) return;
+
+      if (data.type === "PURCHASE_RESPONSE" || data.type === "LOOT_RESPONSE" || data.type === "SELL_RESPONSE") {
+        const tokenId = data.targetTokenId;
+        if (!tokenId) return;
+
+        await OBR.scene.items.updateItems([tokenId], (items) => {
+          if (items.length === 0) return;
+          const item = items[0];
+          const pluginId = getPluginId("metadata");
+          const legacyMetadata = (item.metadata[pluginId] as any) || {};
+          const invKey = getPluginId("inventory");
+          const currKey = getPluginId("currency");
+
+          const inventory = (item.metadata[invKey] || legacyMetadata.inventory || []) as any[];
+          const currency = (item.metadata[currKey] || legacyMetadata.currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }) as any;
+
+          let newInventory = [...inventory];
+          let newCurrency = { ...currency };
+
+          if (data.type === "PURCHASE_RESPONSE" || data.type === "LOOT_RESPONSE") {
+            if (data.type === "PURCHASE_RESPONSE") {
+              const totalCost = data.cost * data.quantity;
+              const costInCP = Math.round(totalCost * 100);
+              let totalTokenCP = (newCurrency.cp || 0) + (newCurrency.sp || 0) * 10 + (newCurrency.ep || 0) * 50 + (newCurrency.gp || 0) * 100 + (newCurrency.pp || 0) * 1000;
+              totalTokenCP -= costInCP;
+              
+              newCurrency.cp = totalTokenCP % 10;
+              const rem1 = Math.floor(totalTokenCP / 10);
+              newCurrency.sp = rem1 % 10;
+              const rem2 = Math.floor(rem1 / 10);
+              newCurrency.ep = 0;
+              newCurrency.gp = rem2;
+              newCurrency.pp = 0;
+            }
+
+            const existingIdx = newInventory.findIndex(i => i.name === data.item.name);
+            if (existingIdx !== -1) {
+              newInventory[existingIdx] = { 
+                ...newInventory[existingIdx], 
+                quantity: newInventory[existingIdx].quantity + data.quantity,
+                addedAt: Date.now() // 新增此行紀錄時間
+              };
+              item.metadata[`${invKey}_${newInventory[existingIdx].id}`] = newInventory[existingIdx];
+            } else {
+              const newItem = {
+                ...data.item,
+                id: Date.now().toString(36) + Math.random().toString(36).substring(2),
+                quantity: data.quantity,
+                addedAt: Date.now() // 新增此行紀錄時間
+              };
+              newInventory.push(newItem);
+              item.metadata[`${invKey}_${newItem.id}`] = newItem;
+            }
+
+          } else if (data.type === "SELL_RESPONSE") {
+            const revenueInCP = Math.round(data.revenue * data.quantity * 100);
+            let totalTokenCP = (newCurrency.cp || 0) + (newCurrency.sp || 0) * 10 + (newCurrency.ep || 0) * 50 + (newCurrency.gp || 0) * 100 + (newCurrency.pp || 0) * 1000;
+            totalTokenCP += revenueInCP;
+
+            newCurrency.cp = totalTokenCP % 10;
+            const rem1 = Math.floor(totalTokenCP / 10);
+            newCurrency.sp = rem1 % 10;
+            newCurrency.ep = 0;
+            newCurrency.gp = Math.floor(rem1 / 10);
+            newCurrency.pp = 0;
+
+            const existingIdx = newInventory.findIndex(i => i.id === data.itemId);
+            if (existingIdx !== -1) {
+              newInventory[existingIdx].quantity -= data.quantity;
+              if (newInventory[existingIdx].quantity <= 0) {
+                item.metadata[`${invKey}_${data.itemId}`] = undefined;
+                newInventory.splice(existingIdx, 1);
+              } else {
+                item.metadata[`${invKey}_${data.itemId}`] = newInventory[existingIdx];
+              }
+            }
+          }
+
+          item.metadata[invKey] = newInventory;
+          item.metadata[currKey] = newCurrency;
+          if (legacyMetadata.inventory) delete legacyMetadata.inventory;
+          if (legacyMetadata.currency) delete legacyMetadata.currency;
+          item.metadata[pluginId] = legacyMetadata;
+        });
+      }
     })
   );
 }
 
-// Helper function to check if relevant metadata for attachments changed
 function hasAttachmentMetadataChanged(lastMeta: any, currentMeta: any): boolean {
   if (!lastMeta && !currentMeta) return false;
   if (!lastMeta || !currentMeta) return true;
@@ -155,7 +246,6 @@ function getChangedItems(imagesFromCallback: Image[]) {
       continue;
     }
 
-    // Strict shallow comparison to prevent false positive updates and avoid JSON.stringify overhead
     if (
       last.scale.x !== current.scale.x ||
       last.scale.y !== current.scale.y ||
@@ -179,7 +269,6 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
   const meta = (item.metadata[getPluginId("metadata")] as any) || {};
   const sheetPerm = meta.sheetPermission || "edit";
 
-  // Player hidden check
   if (role === "PLAYER" && sheetPerm === "hidden") {
     return [];
   }
@@ -192,7 +281,6 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
   const isNameOnlyPlayer = role === "PLAYER" && sheetPerm === "name_only";
   const showExactStats = role === "GM" || (sheetPerm === "edit" && statsVisible);
 
-  // Health bar generation
   if (maxHealth > 0 && !isNameOnlyPlayer) {
     if (isReadonlyPlayer) {
       idealItems.push(...createHealthBar(item, bounds, health, maxHealth, true, origin, "full", 0, health, false));
@@ -203,7 +291,6 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     }
   }
 
-  // Armor class is hidden for readonly and name_only players
   if (showExactStats && !isNameOnlyPlayer) {
     if (armorClass > 0) {
       const radius = bounds.width / 2; const distanceFromCenter = radius + 12;
@@ -212,7 +299,6 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     }
   }
 
-  // Temporary health is shown normally for readonly players, but hidden for name_only
   if ((showExactStats || isReadonlyPlayer) && !isNameOnlyPlayer) {
     if (tempHealth > 0) {
       const radius = bounds.width / 2; const distanceFromCenter = radius + 12;
@@ -221,35 +307,28 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     }
   }
 
-  // Name tag generation
   const plainText = getName(item);
   const isHidden = sheetPerm === "hidden";
 
-  // Force render name tag for GM if token is hidden
   if ((settings.nameTags || isHidden) && plainText !== "") {
     const radius = bounds.height / 2;
     const nameTagPosition = { x: origin.x, y: origin.y };
     let hasBar = false;
     let isShort = false;
 
-    // Check if bar is rendered to adjust vertical position
     if (maxHealth > 0 && !isHidden && !isNameOnlyPlayer) {
       if (isReadonlyPlayer || showExactStats) hasBar = true;
       else if (settings.showBars) { hasBar = true; isShort = true; }
     }
 
-    // 取得全域設定中的垂直偏移量
     const vOffset = settings.verticalOffset || 0;
 
     if (settings.barAtTop) {
-      // Calculate top position above the token and health bar
       nameTagPosition.y = origin.y - radius - 4 + vOffset;
       if (hasBar) {
         nameTagPosition.y -= (isShort ? SHORT_BAR_HEIGHT : FULL_BAR_HEIGHT) + 12;
       }
     } else {
-      // Calculate bottom position below the token
-      // 當處於隱藏狀態時，由於沒有原生標籤卡位，將標籤往上移約 16 像素使其更貼近 Token
       const hiddenAdjust = isHidden ? -16 : 4;
       nameTagPosition.y = origin.y + radius + hiddenAdjust + vOffset;
     }
@@ -295,7 +374,6 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
       for (const item of items) {
         const ideal = itemsToUpdate.get(item.id);
         if (ideal) {
-          // 透過明確的型別轉換與整包替換，完美觸發 OBR 畫面更新並消除 TS 與 SDK 驗證錯誤
           if (item.type === "TEXT" && ideal.type === "TEXT") {
             const i = item as Text;
             const idl = ideal as Text;
@@ -314,7 +392,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             const idl = ideal as Label;
             i.text = idl.text;
             i.position = idl.position;
-            i.style = idl.style; // 將 pointerDirection 替換為完整的 style 覆寫
+            i.style = idl.style;
             i.visible = idl.visible;
           } else if (item.type === "SHAPE" && ideal.type === "SHAPE") {
             const i = item as Shape;

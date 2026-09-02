@@ -175,7 +175,7 @@ export function EmbersSelector({ form, setForm }: { form: any, setForm: (f: any)
     <div className="flex flex-col bg-mirage-50/30 dark:bg-mirage-900/20 border border-mirage-200/50 dark:border-mirage-800/40 rounded-xl overflow-hidden mb-2 shadow-sm animate-in fade-in zoom-in-95">
       <div className="flex h-9 items-center bg-transparent transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30">
         <div className="flex items-center px-3 shrink-0">
-          <span className="text-[10px] font-bold text-mirage-500">特效動畫</span>
+          <span className="text-[10px] font-bold text-mirage-500">特效</span>
         </div>
         <div className="flex-1 min-w-0 border-l border-mirage-200/50 dark:border-mirage-800/40 h-full">
           <Select value={form.embersId || "none"} onValueChange={handleSpellChange}>

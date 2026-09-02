@@ -15,6 +15,9 @@ import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import { parseItems } from "../../metadataHelpers/itemMetadataHelpers";
 import { getName } from "../../metadataHelpers/nameHelpers";
 
+const SHOP_EVENT_CHANNEL = "com.yourname.character-sheet-extension/shop-events";
+const EMBERS_SYNC_CHANNEL = "eu.armindo.embers/story-sync";
+
 const RARITY_COLORS: Record<string, string> = {
   none: "text-mirage-900 dark:text-mirage-50",
   common: "text-slate-600 dark:text-slate-300",
@@ -35,12 +38,29 @@ const RARITY_LABELS: Record<string, string> = {
   artifact: "神器"
 };
 
-const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, isReadOnly, onEdit, onDelete, onTransfer }: any) {
+// 獨立的販賣音效設定
+function playSellSound() {
+  try { const audio = new Audio('/sell_item.mp3'); audio.volume = 0.3; audio.play().catch(() => { }); } catch (e) { }
+}
+
+const CoinsIcon = ({ className }: { className?: string }) => (
+  <svg className={className} width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="8" cy="8" r="6" />
+    <path d="M18.09 10.37A6 6 0 1 1 10.34 18" />
+    <path d="M7 6h1v4" />
+    <path d="M16.71 13.88l.7.71-2.82 2.82" />
+  </svg>
+);
+
+const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, isReadOnly, onEdit, onDelete, onTransfer, onSell }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.8 : 1 };
   const nameColor = item.rarity ? RARITY_COLORS[item.rarity] || RARITY_COLORS.none : RARITY_COLORS.none;
+  
+  // 修改：將 300000 縮短為 60000 (1分鐘)
+  const isNewItem = item.addedAt && (Date.now() - item.addedAt < 60000);
 
   return (
     <div ref={setNodeRef} style={style} className={cn("group/row relative flex items-start gap-2 text-xs border-b border-mirage-100 dark:border-mirage-800/50 last:border-b-0 py-2.5 px-3 transition-colors bg-white dark:bg-mirage-900/40", isDragging && "rounded-2xl shadow-lg border border-primary/30")}>
@@ -49,6 +69,8 @@ const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, 
         <div className="grid grid-cols-[1fr_30px_40px_40px] gap-2 items-start w-full pr-1">
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className={cn("font-bold text-[13px] flex items-center gap-1.5 truncate", nameColor)}>
+              {/* 新增光球提示 */}
+              {isNewItem && <div className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.8)] animate-pulse shrink-0" title="新物品" />}
               {item.name}
               {item.isAttuned && <span className="text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 px-1 py-0.5 rounded font-black leading-none shrink-0" title="需要同調">同調</span>}
             </span>
@@ -65,6 +87,9 @@ const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, 
 
       {!isReadOnly && (
         <div className="absolute right-2 top-2 flex gap-1 opacity-0 group-hover/row:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-1 rounded-xl shadow-sm border border-mirage-200 dark:border-mirage-700 z-10">
+          <button onClick={(e) => { e.stopPropagation(); playClickSound(); onSell(item.id); }} className="p-1 text-mirage-400 hover:text-amber-500 outline-none" title="販賣物品">
+            <CoinsIcon className="size-3.5" />
+          </button>
           <button onClick={(e) => { e.stopPropagation(); playClickSound(); onTransfer(item.id); }} className="p-1 text-mirage-400 hover:text-emerald-500 outline-none" title="轉移物品">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 12 20 22 4 22 4 12" /><rect x="2" y="7" width="20" height="5" /><line x1="12" y1="22" x2="12" y2="7" /><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" /><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" /></svg>
           </button>
@@ -95,6 +120,31 @@ export default function InventoryTab() {
   const { token, isReadOnly } = useTokenState();
   const { updateTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
 
+  const [shops, setShops] = useState<any[]>([]);
+  const [isGM, setIsGM] = useState(false);
+
+  useEffect(() => {
+    OBR.player.getRole().then(role => setIsGM(role === "GM"));
+    
+    const handleSync = (msg: any) => {
+      const data = msg.data;
+      if (data && data.type === "SYNC_SHOPS") {
+        setShops(data.shops || []);
+      } else if (data && data.type === "SYNC_FULL_STATE") {
+        setShops(data.data?.shops || []);
+      }
+    };
+    
+    const unsub = OBR.broadcast.onMessage(EMBERS_SYNC_CHANNEL, handleSync);
+    
+    // 改為請求完整的狀態，確保商店列表更新
+    OBR.broadcast.sendMessage(EMBERS_SYNC_CHANNEL, { type: "REQUEST_SYNC" }, { destination: "ALL" });
+    
+    return () => unsub();
+  }, []);
+
+  const visibleShops = isGM ? shops : shops.filter((s: any) => s.isVisible);
+
   const [addingItem, setAddingItem] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
@@ -107,6 +157,12 @@ export default function InventoryTab() {
   const [availableTokens, setAvailableTokens] = useState<{ id: string, name: string, image: string }[]>([]);
   const [transferError, setTransferError] = useState<string | null>(null);
 
+  const [sellingItem, setSellingItem] = useState<string | null>(null);
+  const [sellTargetShopId, setSellTargetShopId] = useState<string>("");
+  const [sellQty, setSellQty] = useState<number>(1);
+  const [isProcessingSell, setIsProcessingSell] = useState<boolean>(false);
+  const [sellError, setSellError] = useState<string | null>(null);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -116,6 +172,8 @@ export default function InventoryTab() {
   const currency = token.currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
 
   const itemToTransfer = transferringItem ? inventory.find(i => i.id === transferringItem) : null;
+  const itemToSell = sellingItem ? inventory.find(i => i.id === sellingItem) : null;
+  const selectedShop = shops.find((s: any) => s.id === sellTargetShopId);
 
   useEffect(() => {
     if (transferringItem) {
@@ -184,10 +242,10 @@ export default function InventoryTab() {
           updateTokenData("inventory", [...inventory, ...newItems]);
           alert("背包匯入成功！");
         } else {
-          alert("JSON 格式不正確，必須是物品陣列。");
+          alert("格式不正確，必須是物品陣列。");
         }
       } catch (err) {
-        alert("解析 JSON 發生錯誤！");
+        alert("解析發生錯誤！");
       }
     };
     reader.readAsText(file);
@@ -282,15 +340,42 @@ export default function InventoryTab() {
       setTransferringItem(null);
     } catch (error) {
       console.error("Transfer failed:", error);
-      alert("轉移失敗，找不到目標對象。");
+      setTransferError("轉移失敗，找不到目標對象。");
     } finally {
       setIsProcessingTransfer(false);
     }
   };
+
+  const executeSell = async () => {
+    if (!sellTargetShopId || sellQty <= 0 || !itemToSell || isProcessingSell) return;
+    playClickSound();
+    setIsProcessingSell(true);
+
+    const shop = shops.find((s: any) => s.id === sellTargetShopId);
+    if (!shop) {
+        setSellError("找不到該商店");
+        setIsProcessingSell(false);
+        return;
+    }
+
+    OBR.broadcast.sendMessage(SHOP_EVENT_CHANNEL, {
+        type: "SELL_REQUEST",
+        transactionId: Math.random().toString(36).substring(2, 9),
+        shopId: shop.id,
+        item: itemToSell,
+        quantity: sellQty,
+        price: itemToSell.cost || 0, // 修改點：使用物品原始價值，不受商店倍率影響
+        targetTokenId: token.item.id
+    }, { destination: "ALL" });
+
+    playSellSound();
+
+    setSellingItem(null);
+    setIsProcessingSell(false);
+  };
+
   const handleConsolidateCurrency = () => {
     playClickSound();
-    // 將所有貨幣換算為最小單位 (CP)
-    // 1 PP = 1000 CP, 1 GP = 100 CP, 1 EP = 50 CP, 1 SP = 10 CP
     const totalCP =
       (currency.cp || 0) +
       ((currency.sp || 0) * 10) +
@@ -298,7 +383,6 @@ export default function InventoryTab() {
       ((currency.gp || 0) * 100) +
       ((currency.pp || 0) * 1000);
 
-    // 重新分配：優先轉為 GP，餘數給 SP，再餘數給 CP
     const newGP = Math.floor(totalCP / 100);
     const remainderAfterGP = totalCP % 100;
 
@@ -308,11 +392,12 @@ export default function InventoryTab() {
     updateTokenData("currency", {
       cp: newCP,
       sp: newSP,
-      ep: 0, // 銀金幣歸零
+      ep: 0,
       gp: newGP,
-      pp: 0  // 白金幣也一併換成金幣，方便玩家閱讀
+      pp: 0
     });
   };
+
   const handleDragEnd = (event: DragEndEvent) => {
     if (isReadOnly) return;
     const { active, over } = event;
@@ -451,7 +536,6 @@ export default function InventoryTab() {
           <div className="w-full h-2.5 bg-mirage-100 dark:bg-mirage-950 rounded-full overflow-hidden shadow-inner">
             <div className={cn("h-full transition-all duration-500", barColor)} style={{ width: `${Math.min(100, (totalWeight / maxCapacity) * 100)}%` }} />
           </div>
-          {/* Add itemsWeight to the summary breakdown */}
           <div className="text-[10px] font-bold text-mirage-400 text-right mt-1.5 pr-1">
             硬幣 {coinWeight.toFixed(1)} lb | 內容物 {itemsWeight.toFixed(1)} lb | 容器 {activeContainersWeight} lb
           </div>
@@ -465,7 +549,6 @@ export default function InventoryTab() {
 
             const catItems = inventory.filter(i => i.category === cat.id);
 
-            // 如果某分類沒有物品，且不是隨身/背包，且不是正在新增此分類的物品，則隱藏該分類區塊
             if (catItems.length === 0 && cat.id !== "equipped" && cat.id !== "backpack" && addingItem !== cat.id) {
               return null;
             }
@@ -502,14 +585,22 @@ export default function InventoryTab() {
                     {catItems.length > 0 && (
                       <div className="grid grid-cols-[1fr_30px_40px_40px] gap-2 items-center text-[10px] font-black text-mirage-500 dark:text-mirage-400 bg-mirage-50/50 dark:bg-mirage-950/50 border-b border-mirage-200 dark:border-mirage-800 py-1.5 px-3 pl-8">
                         <div>物品名稱</div>
-                        <div className="text-center">#</div>
+                        <div className="text-center">數量</div>
                         <div className="text-center">單重</div>
                         <div className="text-center">總重</div>
                       </div>
                     )}
-                    <SortableContext items={catItems.map(i => i.id)} strategy={verticalListSortingStrategy}>
-                      {catItems.map(item => (
-                        <SortableInventoryItem key={item.id} item={item} isReadOnly={isReadOnly} onEdit={(id: string) => setEditingId(prev => prev === id ? null : id)} onDelete={handleDeleteItem} onTransfer={(id: string) => setTransferringItem(id)} />
+                    <SortableContext items={catItems.map((i: any) => i.id)} strategy={verticalListSortingStrategy}>
+                      {catItems.map((item: any) => (
+                        <SortableInventoryItem 
+                          key={item.id} 
+                          item={item} 
+                          isReadOnly={isReadOnly} 
+                          onEdit={(id: string) => setEditingId(prev => prev === id ? null : id)} 
+                          onDelete={handleDeleteItem} 
+                          onTransfer={(id: string) => setTransferringItem(id)} 
+                          onSell={(id: string) => { setSellingItem(id); setSellQty(1); setSellError(null); setSellTargetShopId(""); }} 
+                        />
                       ))}
                     </SortableContext>
                     {catItems.length === 0 && <div className="text-center text-xs font-bold text-mirage-400 py-4">此分類沒有物品</div>}
@@ -521,7 +612,6 @@ export default function InventoryTab() {
         </div>
       </DndContext>
 
-      {/* Global Overlay Form for Adding and Editing Items */}
       {(!isReadOnly && (addingItem !== null || editingId !== null)) && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="w-full max-w-[420px] max-h-[90vh] overflow-y-auto no-scrollbar shadow-2xl rounded-[1.5rem] animate-in zoom-in-95">
@@ -535,7 +625,6 @@ export default function InventoryTab() {
         </div>
       )}
 
-      {/* Global Overlay for Transferring Items */}
       {(!isReadOnly && transferringItem !== null) && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="w-full max-w-[320px] bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 p-5 rounded-[1.5rem] shadow-2xl animate-in zoom-in-95 flex flex-col gap-4">
@@ -613,6 +702,82 @@ export default function InventoryTab() {
           </div>
         </div>
       )}
+
+      {/* 販售物品彈出視窗 */}
+      {(!isReadOnly && sellingItem !== null) && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-[320px] bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 p-5 rounded-[1.5rem] shadow-2xl animate-in zoom-in-95 flex flex-col gap-4">
+            <h3 className="text-lg font-black text-mirage-900 dark:text-mirage-50">販賣物品給...</h3>
+
+            <div className="flex flex-col items-center justify-center my-1">
+              <span className={cn("text-2xl font-black truncate w-full text-center drop-shadow-sm", itemToSell?.rarity ? RARITY_COLORS[itemToSell.rarity] : RARITY_COLORS.none)}>
+                {itemToSell?.name}
+              </span>
+              <div className="flex items-center justify-center gap-3 mt-4">
+                <div className="flex items-center gap-1.5 bg-mirage-100/50 dark:bg-mirage-800/80 px-3 py-1.5 rounded-full border border-mirage-200 dark:border-mirage-700 shadow-sm min-w-[90px] justify-center">
+                  <span className="text-[10px] font-bold text-mirage-500">預計獲得</span>
+                  <span className="text-xs font-black text-amber-500">
+                    {/* 修改點 4：販售價格不受調價影響 */}
+                    {selectedShop && itemToSell ? ((itemToSell.cost || 0) * sellQty).toFixed(2) : "0.00"} GP
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 mt-2">
+              <label className="text-xs font-bold text-mirage-500 ml-1">選擇目標商店</label>
+              <Select value={sellTargetShopId} onValueChange={(val) => { setSellTargetShopId(val); setSellError(null); }}>
+                <SelectTrigger className="w-full h-12 bg-mirage-50 dark:bg-mirage-900 rounded-2xl font-bold text-sm border-mirage-200 dark:border-mirage-800 shadow-inner px-4">
+                  <SelectValue placeholder="請選擇目前可見的商店" />
+                </SelectTrigger>
+                <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl max-h-[160px] overflow-y-auto">
+                  {visibleShops.length === 0 ? (
+                    <div className="p-3 text-xs text-center text-mirage-400 font-bold">附近沒有營業中的商店</div>
+                  ) : (
+                    visibleShops.map((s: any) => (
+                      <SelectItem key={s.id} value={s.id} className="rounded-xl">
+                        <span className="font-bold">{s.name}</span>
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-mirage-500 ml-1">販售數量</label>
+              <div className="flex items-center justify-between bg-mirage-50 dark:bg-mirage-900 rounded-full h-12 px-2 border border-mirage-200 dark:border-mirage-800 shadow-inner">
+                <button className="w-9 h-9 flex items-center justify-center text-mirage-500 hover:text-mirage-900 dark:hover:text-mirage-50 font-bold outline-none text-xl bg-white dark:bg-mirage-950 rounded-full shadow-sm transition-transform hover:scale-105" onClick={() => { setSellQty(Math.max(1, sellQty - 1)); setSellError(null); }}>-</button>
+                <input type="number" value={sellQty} className="w-16 text-center text-lg font-black bg-transparent border-none p-0 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none text-mirage-900 dark:text-mirage-50" onChange={e => {
+                  const val = Number(e.target.value);
+                  const max = itemToSell?.quantity || 1;
+                  setSellQty(Math.min(Math.max(1, val), max));
+                  setSellError(null);
+                }} />
+                <button className="w-9 h-9 flex items-center justify-center text-mirage-500 hover:text-mirage-900 dark:hover:text-mirage-50 font-bold outline-none text-xl bg-white dark:bg-mirage-950 rounded-full shadow-sm transition-transform hover:scale-105" onClick={() => {
+                  const max = itemToSell?.quantity || 1;
+                  setSellQty(Math.min(max, sellQty + 1));
+                  setSellError(null);
+                }}>+</button>
+              </div>
+            </div>
+
+            {sellError && (
+              <div className="text-xs font-bold text-red-500 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 p-2.5 rounded-xl text-center leading-relaxed">
+                {sellError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 mt-2 pt-3 border-t border-mirage-100 dark:border-mirage-800/50">
+              <Button variant="ghost" className="rounded-full font-bold text-xs h-9 px-4 text-mirage-500 hover:text-mirage-900 dark:hover:text-mirage-50" onClick={() => { playClickSound(); setSellingItem(null); setSellError(null); }}>取消</Button>
+              <Button style={isProcessingSell ? { backgroundColor: "#4b5563", color: "#9ca3af" } : { backgroundColor: "#bb99ff", color: "#0f172a" }} className={cn("w-24 rounded-full font-bold text-xs h-9 transition-opacity shadow-sm border-none", isProcessingSell ? "cursor-wait" : "hover:opacity-80")} onClick={executeSell} disabled={!sellTargetShopId || sellQty <= 0 || isProcessingSell}>
+                {isProcessingSell ? "處理中" : "確認出售"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -653,7 +818,7 @@ function ItemForm({ initialData, defaultCategory, onSave, onCancel }: any) {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="12 2 2 7 12 12 22 7 12 2" />
               <polyline points="2 17 12 22 22 17" />
-              <polyline points="2 12 12 17 22 12" />
+              <polyline points="2 12 17 22 12" />
             </svg>
             <span className="text-[10px] font-bold">數量</span>
           </div>
