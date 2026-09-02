@@ -155,7 +155,7 @@ export default function ActionsTab() {
     <div className="flex flex-col gap-4 pb-20 relative">
       <div className="flex items-center justify-between z-20 sticky top-0 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md py-2 border-b border-mirage-200 dark:border-mirage-800">
         <Select value={actionFilter} onValueChange={setActionFilter}>
-          <SelectTrigger className="w-[110px] h-9 bg-white dark:bg-mirage-900 rounded-full font-bold text-xs shadow-sm border border-mirage-200 dark:border-mirage-800"><SelectValue placeholder="過濾類型" /></SelectTrigger>
+          <SelectTrigger className="w-[110px] h-9 bg-white dark:bg-mirage-900 rounded-full font-bold text-[14px] shadow-sm border border-mirage-200 dark:border-mirage-800"><SelectValue placeholder="過濾類型" /></SelectTrigger>
           <SelectContent className="z-[9999] rounded-2xl">
             <SelectItem value="all" className="rounded-xl">所有動作</SelectItem>
             {Object.keys(ACTION_TYPE_LABELS).map(k => <SelectItem key={k} value={k} className="rounded-xl">{ACTION_TYPE_LABELS[k]}</SelectItem>)}

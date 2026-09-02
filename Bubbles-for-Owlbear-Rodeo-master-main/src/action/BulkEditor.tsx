@@ -33,10 +33,12 @@ const generateItemsHash = (items: any[]) => {
 
 const CATEGORIES_META_ID = getPluginId("global_categories");
 const DEFAULT_CATEGORIES = [
-  { id: "player", label: "玩家 (Players)", color: "text-blue-500", bg: "bg-blue-500" },
-  { id: "monster", label: "怪物 (Monsters)", color: "text-red-500", bg: "bg-red-500" },
-  { id: "npc", label: "NPC (Non-Player)", color: "text-emerald-500", bg: "bg-emerald-500" },
+  { id: "player", label: " ''冒險小隊?''  ", color: "text-sky-400", bg: "bg-sky-400" },
+  { id: "monster", label: "充滿敵意的存在...", color: "text-red-400", bg: "bg-red-500" },
+  { id: "npc", label: "未知立場的他人...", color: "text-amber-400", bg: "bg-amber-400" },
 ];
+
+
 
 const COLOR_OPTIONS = [
   { color: "text-slate-500", bg: "bg-slate-500" },
@@ -331,7 +333,7 @@ export default function BulkEditor() {
     return true;
   });
 
-  const fullCategories = [...categories, { id: "uncategorized", label: "未分類 (Uncategorized)", color: "text-mirage-400", bg: "bg-mirage-400" }];
+  const fullCategories = [...categories, { id: "uncategorized", label: "面目模糊的個體...", color: "text-mirage-400", bg: "bg-mirage-400" }];
 
   return (
     <div className="relative h-screen w-full flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 font-sans overflow-hidden">

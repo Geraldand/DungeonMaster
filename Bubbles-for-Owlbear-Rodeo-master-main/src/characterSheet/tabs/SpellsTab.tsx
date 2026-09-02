@@ -166,8 +166,8 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
         </div>
         <div className="flex items-center gap-1.5 shrink-0 group-hover/spheader:opacity-0 transition-opacity">
           {spell.castingTime && (
-            <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
-              {spell.castingTime === "action" ? "動作" : spell.castingTime === "bonus_action" ? "附贈動作" : spell.castingTime === "reaction" ? "反應" : spell.castingTime}
+            <span className={cn("text-[12px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
+              {spell.castingTime === "action" ? "主要動作" : spell.castingTime === "bonus_action" ? "附贈動作" : spell.castingTime === "reaction" ? "反應" : spell.castingTime}
             </span>
           )}
         </div>
@@ -480,7 +480,7 @@ export default function SpellsTab() {
               <h3 className="text-[15px] font-bold text-mirage-900 dark:text-mirage-50">法術位追蹤</h3>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={(e) => { e.stopPropagation(); playClickSound(); setIsManagingSlots(!isManagingSlots); }} className={cn("px-2 py-1 rounded-full text-[10px] font-bold border transition-colors outline-none", isManagingSlots ? "bg-[#bb99ff] text-mirage-900 border-[#bb99ff]" : "bg-transparent text-mirage-400 border-mirage-200 dark:border-mirage-700 hover:text-mirage-600 dark:hover:text-mirage-200")}>管理</button>
+              <button onClick={(e) => { e.stopPropagation(); playClickSound(); setIsManagingSlots(!isManagingSlots); }} className={cn("px-2 py-1 rounded-full text-[13px] font-bold border transition-colors outline-none", isManagingSlots ? "bg-[#bb99ff] text-mirage-900 border-[#bb99ff]" : "bg-transparent text-mirage-400 border-mirage-200 dark:border-mirage-700 hover:text-mirage-600 dark:hover:text-mirage-200")}>管理</button>
               <ChevronDownIcon className={cn("size-5 text-mirage-400 transition-transform group-hover:text-mirage-600", collapsedTags['spell_slots'] && "-rotate-90")} />
             </div>
           </div>
@@ -492,7 +492,7 @@ export default function SpellsTab() {
                 return (
                   <div key={lvl} className="flex items-center justify-between bg-white dark:bg-mirage-900 p-2.5 rounded-2xl border border-mirage-200 dark:border-mirage-800 shadow-sm">
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-bold text-mirage-500 w-6 ml-1">{lvl} 環</span>
+                      <span className="text-[13px] font-bold text-mirage-400 w-6 ml-1">{lvl} 環</span>
                       <Input readOnly={isReadOnly} type="number" onWheel={handleNumberWheel} className="w-10 h-6 text-center text-xs p-0 bg-mirage-50 dark:bg-mirage-950 font-bold rounded-full border-none shadow-inner" value={slot.max} onChange={e => updateSpellSlots(lvl, Number(e.target.value), slot.current)} />
                     </div>
                     <div className="flex items-center gap-1.5 pl-4 pr-1 flex-nowrap justify-end overflow-x-auto py-1 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
