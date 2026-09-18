@@ -14,7 +14,7 @@ import { getPluginId } from "@/getPluginId";
 export const DEFAULT_ACTIONS: CustomAction[] = [
   { 
     id: "basic-1", 
-    name: "攻擊 (徒手打擊)", 
+    name: "徒手打擊", 
     type: "action", 
     tag: "基礎", 
     isWeapon: false,
@@ -26,7 +26,7 @@ export const DEFAULT_ACTIONS: CustomAction[] = [
     damageDice: "1",
     damageType: "bludgeoning",
     hasRestTracker: false,
-    description: "使用武器或徒手打擊對目標進行攻擊。\n(此預設項目為徒手打擊，若你裝備了特定武器，請在你的動作清單點擊「+」來新增專屬的武器動作！)" 
+    description: "使用徒手打擊對目標進行攻擊，預設傷害為1。" 
   },
   { id: "basic-2", name: "疾走", type: "action", tag: "基礎", isWeapon: false, hasRestTracker: false, weaponStat: "none", isProficient: false, addModToDamage: false, damageDice: "", damageType: "none", description: "在你的回合內獲得等於你速度的額外移動力。" },
   { id: "basic-3", name: "撤離", type: "action", tag: "基礎", isWeapon: false, hasRestTracker: false, weaponStat: "none", isProficient: false, addModToDamage: false, damageDice: "", damageType: "none", description: "你本回合的移動不會引發機會攻擊。" },

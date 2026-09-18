@@ -51,9 +51,9 @@ const TRACKER_TEMPLATES = [
 
 const INSPIRATION_TABLES: Record<string, string[]> = {
   camp: [
-    "你正專注保養自己的裝備或手頭的小物件。有位同伴走向你時，你會主動挑起什麼樣的話題，還是靜待對方開口？",
-    "今晚的營火讓你想起過去某個溫暖或艱難的夜晚。你會選擇將這段經歷分享給身邊的人，還是默默放在心裡？",
-    "你注意到某位隊友今晚顯得特別安靜或心事重重。你會用什麼方式表達關心，或者刻意給予對方獨處的空間？",
+    "你正專注保養自己的裝備或擺弄手頭的小物件。有位同伴走向你時，你會主動挑起話題，還是等待對方開口？",
+    "今晚的營火讓你想起過去某個溫暖或艱難的夜晚。你會選擇將經歷分享給身邊的人，還是繼續保持沉默？",
+    "你注意到某位隊友今晚顯得特別安靜或心事重重。你會用什麼方式表達關心，或者給予對方獨處的空間？",
     "圍坐在營火旁時，大家聊起了冒險結束後的打算。你的角色內心最渴望的是回歸平靜、追逐更高榮譽，還是別無退路？",
     "烹煮晚餐或分配乾糧時，你展現了什麼樣的飲食偏好或故鄉習慣？這是否引發了隊友之間的好奇與討論？",
     "你在輪流守夜時找了個機會與同班守夜的夥伴交談。在寂靜的深夜裡，你最想向對方確認哪件事？",
@@ -61,18 +61,18 @@ const INSPIRATION_TABLES: Record<string, string[]> = {
     "你拿出一件隨身攜帶的小樂器、遊戲牌或雕刻工具。你是在自娛自樂，還是熱情邀請大家一同參與？",
     "望著夜空中的星辰或異象，你向同伴提起了某個古老的傳說或信仰觀點。這反映了你對命運抱持著怎樣的態度？",
     "你在營地附近巡視時發現了微小的自然異樣。回到火堆旁，你如何向大家描述這份隱約的擔憂？",
-    "隊伍剛經歷了一場苦戰，大家各自處理傷口。你會主動去遞上一碗熱湯、包紮傷口，還是默默確認防線？",
+    "隊伍剛經歷了一場苦戰，大家各自處理傷口。你會主動去遞上一碗熱湯、包紮傷口，還是確認周圍的安全？",
     "你決定向一位過去互動較少的隊友請教一項技能或知識。促使你邁出這一步的真正原因是什麼？",
-    "當大家談論起某個共同的強敵時，你表現出的是冷靜分析、激昂鬥志，還是一絲難以察覺的猶豫？",
+    "當大家談論起某個共同的強敵時，你表現出的是冷靜分析、鬥志激昂，還是一絲猶豫？",
     "你在火堆旁整理背包，不小心掉出了一件具有特殊意義的物品。面對隊友好奇的目光，你如何回應？",
     "營地周遭的氣候變得嚴苛，大家都在忍受寒冷或悶熱。你會用抱怨宣洩壓力，還是用幽默來提振隊伍士氣？",
-    "聊到彼此的家鄉與出身時，你描述中的故鄉是一個充滿溫暖的回憶之地，還是一個你想極力逃離的牢籠？",
+    "聊到彼此的家鄉與出身時，你描述中的故鄉是一個充滿溫暖的回憶之地，還是一個你想逃離的牢籠？",
     "你注意到某位隊友身上帶有神秘的施法材料或特殊徽記。你會帶著什麼樣的態度去探詢背後的故事？",
-    "大家開始分享各自聽過最荒謬或最驚險的傳奇故事。你所說的故事中，有多少成分是親身經歷？",
+    "大家開始分享各自聽過最荒謬或最驚險的傳奇故事。你所說的故事中，有多少是真的親身經歷？",
     "守夜換班時，你看著剛醒來睡眼惺忪的同伴。你在交接時叮嚀的第一句話展現了怎樣的性格？",
     "隊伍獲得了一筆可觀的報酬或奇特的戰利品。在營地分配時，你最看重的是公平、實用價值，還是紀念意義？",
     "你在火光下默默寫著筆記或繪製地圖。如果有人探頭過來看，你會大方展示還是迅速闔上？",
-    "面對即將到來的未知險境，你試圖向一位感到不安的隊友提供建議。你的安慰是基於理性邏輯還是情感共鳴？",
+    "面對即將到來的未知險境，你試圖向一位感到不安的隊友提供建議。你的安慰是基於理性還是情感共鳴？",
     "你在營火旁無意間哼起了一首老歌。這首旋律背後代表著一段怎樣的關係或別離？",
     "當同伴談及某個道德難題時，你的發言展現出你更傾向於嚴格恪守原則，還是靈活變通以求生存？",
     "臨睡前，你做了一個固定的祈禱、冥想或放鬆儀式。這個舉動能帶給你平靜，還是提醒你背負的責任？"
@@ -80,7 +80,7 @@ const INSPIRATION_TABLES: Record<string, string[]> = {
   explore: [
     "踏入這片古老遺跡或潮濕洞穴時，空氣中的氣味讓你第一時間聯想到了什麼？這是否激起了你的警覺？",
     "面對一扇刻有未知符文的沉重石門，你的直覺是尋找機關、解讀文字，還是準備強行突破？",
-    "走在隊伍的前列或後方時，你更習慣將注意力放在頭頂的陰影、腳下的踏痕，還是空氣中微弱的氣流變化？",
+    "走在隊伍的前方或後方時，你更習慣將注意力放在頭頂的陰影、腳下的踏痕，還是空氣中微弱的氣流變化？",
     "發現一條隱密的分岔小徑時，你主張冒險深入探尋未知，還是嚴格按照原本的路線前進？",
     "環顧四周破敗的建築結構，你的專業知識或生存直覺告訴你，這裡曾經發生過什麼樣的災難？",
     "在昏暗的光線下，某個輪廓看似潛伏的怪物，走近卻發現只是形狀奇特的石堆。這場虛驚讓你作何反應？",
@@ -118,8 +118,8 @@ const INSPIRATION_TABLES: Record<string, string[]> = {
     "在與陌生人打交道時，你通常預設對方懷有善意，還是習慣在心中建立層層防備？",
     "你對力量或魔法的追求，源自於內心深處的保護欲、對未知的渴望，還是為了克服過去的無力感？",
     "當有人質疑你的能力或動機時，你的第一反應是冷靜證明自己，還是感到被冒犯並予以反擊？",
-    "你身上最具標誌性的舉止習慣是什麼？這個小動作是在何時、因何原因養成的？",
-    "面對不可逆轉的命運或預言，你相信一切早已註定，還是堅信意志能夠扭轉未來？",
+    "你身上最具標誌性的舉止習慣是什麼？這個小動作是在何時、甚麼原因形成的？",
+    "面對不可逆轉的命運或預言，你相信一切早已註定，還是堅信意志就能夠扭轉未來？",
     "當團隊中出現意見領袖時，你傾向於給予全力支持，還是會保持獨立思考隨時提出質疑？",
     "你如何定義「勇敢」？是在恐懼中依然前行，還是徹底壓抑所有退縮的念頭？",
     "面對敵人的投降或求饒，你的第一直覺是審慎接受、嚴加看管，還是認為留下活口將後患無窮？",
@@ -172,7 +172,7 @@ const INSPIRATION_TABLES: Record<string, string[]> = {
     "你有一位至親或摯友目前正處於敵對陣營或危險之中。如果與其正面相遇，你做好了做出抉擇的準備嗎？",
     "你曾目睹過某個足以顛覆一般人認知的黑暗真相。你隱瞞這件事，是因為害怕無人相信，還是為了保護大家？",
     "你在暗中尋找某個特定的仇人或目標，但你從未向隊友提起過這個名字。當線索出現時，你能保持冷靜嗎？",
-    "你的身體或靈魂正承受著某種緩慢惡化的異狀或隱疾。你為何堅持向隊伍隱瞞自己的虛弱？",
+    "你的身體或靈魂正承受著某種緩慢惡化的異狀或隱疾。你為何堅持向隊伍隱瞞自己的狀況？",
     "你曾經擁有過另一個完全不同的人生或社會階層。那段過去是如何在一夕之間崩塌的？",
     "你私下保留了一小筆未公開的緊急資金或逃生手段。這代表你對這支隊伍的信任仍有所保留嗎？",
     "某個強大存在曾向你提出過一項誘人的交易，而你當時並未立刻拒絕。這份誘惑如今是否依然動搖著你的內心？",
@@ -376,42 +376,22 @@ export default function InfoTab() {
   };
 
   const saveTracker = async (data: any) => {
-    let updated = [...trackers];
     const id = data.id || Date.now().toString();
-    const finalData = { ...data, id, current: data.current ?? data.max };
-    const idx = updated.findIndex(t => t.id === id);
-    if (idx !== -1) updated[idx] = { ...updated[idx], ...finalData };
-    else updated.push(finalData);
+    const finalData = { ...data, current: data.current ?? data.max };
 
-    await updateTokenData("trackers", updated);
-
-    const flatKey = `${getPluginId("trackers")}_${id}`;
-    await OBR.scene.items.updateItems([token.item.id], (items: Item[]) => {
-      for (const item of items) {
-        item.metadata[flatKey] = finalData;
-      }
-    });
+    // Use the context dispatcher for array items to handle both local and remote states
+    await updateTokenArrayItem("trackers", id, finalData);
 
     setActiveModal("none");
     setEditingItem(null);
   };
 
   const saveJournal = async (data: any) => {
-    let updated = [...journalCards];
     const id = data.id || Date.now().toString();
-    const finalData = { ...data, id, createdAt: data.createdAt || Date.now() };
-    const idx = updated.findIndex(j => j.id === id);
-    if (idx !== -1) updated[idx] = { ...updated[idx], ...finalData };
-    else updated.push(finalData);
+    const finalData = { ...data, createdAt: data.createdAt || Date.now() };
 
-    await updateTokenData("journalCards", updated);
-
-    const flatKey = `${getPluginId("journalCards")}_${id}`;
-    await OBR.scene.items.updateItems([token.item.id], (items: Item[]) => {
-      for (const item of items) {
-        item.metadata[flatKey] = finalData;
-      }
-    });
+    // Use the context dispatcher for array items to handle both local and remote states
+    await updateTokenArrayItem("journalCards", id, finalData);
 
     setActiveModal("none");
     setEditingItem(null);
@@ -437,14 +417,14 @@ export default function InfoTab() {
         <div className="flex flex-col gap-2">
           <div className="flex justify-between items-end mb-1">
             <div className="flex flex-col">
-              <span className="text-[11px] font-black text-mirage-500 tracking-wider">經驗值</span>
+              <span className="text-[13px] font-black text-mirage-400 tracking-wider">目前經驗值</span>
               <div className="flex items-baseline gap-1.5 mt-0.5">
                 <HeaderNumericInput
                   isReadOnly={isReadOnly} value={currentXp} onSave={(val: number) => updateTokenData("xp", val)}
                   className="w-16 h-6 text-sm text-center font-black bg-mirage-50 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-primary text-mirage-900 dark:text-mirage-50"
                   title="目前經驗值"
                 />
-                {!isMaxLevel && <span className="text-[10px] font-bold text-mirage-400" title="升級所需經驗值">/ {nextLevelXp} XP</span>}
+                {!isMaxLevel && <span className="text-[12px] font-bold text-mirage-400" title="升級所需經驗值">/ {nextLevelXp} XP</span>}
               </div>
             </div>
 
@@ -461,7 +441,7 @@ export default function InfoTab() {
                 )}
               </div>
             ) : (
-              <div className="text-[10px] font-bold text-mirage-400 text-right w-20 leading-tight">
+              <div className="text-[12px] font-bold text-mirage-400 text-right w-20 leading-tight">
                 {isMaxLevel ? "已達等級上限" : `距離下次升級\n${nextLevelXp - currentXp} XP`}
               </div>
             )}
@@ -475,10 +455,10 @@ export default function InfoTab() {
       {/* Grid: Death Saves, Hit Dice, Heroic Inspiration */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="flex flex-col gap-2 bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 p-3 rounded-2xl shadow-sm" title="死亡豁免">
-          <span className="text-[10px] font-bold text-mirage-500 text-center flex justify-center items-center gap-1"><SkullIcon className="size-3" /> 死亡豁免</span>
-          <div className="flex flex-col gap-3 items-center mt-2 w-full">
+          <span className="text-[13px] font-bold text-mirage-300 text-center flex justify-center items-center gap-1"><SkullIcon className="size-4" /> 死亡豁免</span>
+          <div className="flex flex-col gap-5 items-center mt-2 w-full">
             <div className="flex items-center justify-between w-full max-w-[110px]">
-              <span className="text-[11px] font-black text-emerald-500">成功</span>
+              <span className="text-[13px] font-black text-emerald-400">成功</span>
               <div className="flex items-center gap-2">
                 {[1, 2, 3].map(i => (
                   <button key={`succ-${i}`} disabled={isReadOnly} onClick={() => { playClickSound(); updateTokenData("deathSaves", { ...deathSaves, successes: deathSaves.successes === i ? i - 1 : i }); }} className="outline-none shrink-0 p-0 transition-transform hover:scale-110">
@@ -488,7 +468,7 @@ export default function InfoTab() {
               </div>
             </div>
             <div className="flex items-center justify-between w-full max-w-[110px]">
-              <span className="text-[11px] font-black text-red-500">失敗</span>
+              <span className="text-[13px] font-black text-red-500">失敗</span>
               <div className="flex items-center gap-2">
                 {[1, 2, 3].map(i => (
                   <button key={`fail-${i}`} disabled={isReadOnly} onClick={() => { playClickSound(); updateTokenData("deathSaves", { ...deathSaves, failures: deathSaves.failures === i ? i - 1 : i }); }} className="outline-none shrink-0 p-0 transition-transform hover:scale-110">
@@ -500,7 +480,7 @@ export default function InfoTab() {
           </div>
         </div>
         <div className="flex flex-col items-center gap-2 bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 p-3 rounded-2xl shadow-sm" title="生命骰">
-          <span className="text-[10px] font-bold text-mirage-500 flex justify-center items-center gap-1"><HeartIcon className="size-3" /> 生命骰</span>
+          <span className="text-[13px] font-bold text-mirage-300 flex justify-center items-center gap-1"><HeartIcon className="size-4" /> 生命骰</span>
           <div className="flex items-center gap-1.5 mt-2">
             <Select disabled={isReadOnly} value={hitDiceType} onValueChange={v => { playClickSound(); updateTokenData("hitDiceType", v); }}>
               <SelectTrigger className="w-12 h-7 text-[10px] font-bold bg-mirage-50 dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 shadow-sm px-1 rounded-full"><SelectValue /></SelectTrigger>
@@ -516,14 +496,14 @@ export default function InfoTab() {
           </div>
           {!isReadOnly && (
             <button disabled={currentHitDice <= 0} onClick={() => { playClickSound(); updateTokenData("currentHitDice", currentHitDice - 1); rollDice(`1${hitDiceType}`, getAbilityModifier(token.abilities.con), "恢復生命"); }}
-              className="px-4 mt-1 h-7 flex items-center justify-center rounded-full bg-[#bb99ff]/20 hover:bg-[#bb99ff]/30 text-[#bb99ff] text-[10px] font-bold transition-colors outline-none disabled:opacity-50 border-none w-full"
+              className="px-4 mt-1 h-7 flex items-center justify-center rounded-full bg-[#bb99ff]/20 hover:bg-[#bb99ff]/30 text-[#bb99ff] text-[12px] font-bold transition-colors outline-none disabled:opacity-50 border-none w-full"
             >
               消耗並擲骰
             </button>
           )}
         </div>
         <div className="flex flex-col items-center gap-2 bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 p-3 rounded-2xl shadow-sm justify-center" title="在任何 d20 檢定中獲得優勢">
-          <span className="text-[10px] font-bold text-mirage-500 flex justify-center items-center gap-1"><SunIcon className="size-3" /> 英雄激勵</span>
+          <span className="text-[13px] font-bold text-mirage-300 flex justify-center items-center gap-1"><SunIcon className="size-4" /> 英雄激勵</span>
           <button disabled={isReadOnly} onClick={() => { playClickSound(); updateTokenData("heroicInspiration", !heroicInspiration); }} className="outline-none shrink-0 p-1 mt-1 transition-transform hover:scale-110 flex items-center justify-center">
             <div className={cn("w-8 h-8 rounded-full border-[3px] transition-all", heroicInspiration ? "border-amber-400 bg-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.6)]" : "border-mirage-300 dark:border-mirage-700 bg-transparent")} />
           </button>
@@ -564,7 +544,7 @@ export default function InfoTab() {
           <div className="flex items-center gap-3">
             {/* 恢復成玫瑰紅 (rose) */}
             <div className="w-1.5 h-6 rounded-full bg-rose-500 shadow-sm"></div>
-            <h3 className="text-[15px] font-bold text-rose-600 dark:text-rose-400/90">扮演靈感</h3>
+            <h3 className="text-[15px] font-bold text-rose-500 dark:text-rose-400/90">扮演靈感</h3>
           </div>
           <div className="flex items-center gap-2">
             <Select value={inspirationCategory} onValueChange={v => { playClickSound(); setInspirationCategory(v); }}>
@@ -582,14 +562,14 @@ export default function InfoTab() {
               </SelectContent>
             </Select>
             {!isReadOnly && (
-              <button onClick={generateInspiration} className="px-5 py-1.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 rounded-full hover:bg-rose-500/20 transition-colors">
+              <button onClick={generateInspiration} className="px-5 py-1.5 text-[13px] font-bold text-rose-600 dark:text-rose-300 bg-rose-500/10 rounded-full hover:bg-rose-500/20 transition-colors">
                 浮現靈感...
               </button>
             )}
           </div>
         </div>
         {currentInspiration && (
-          <div className="bg-white/80 dark:bg-mirage-900/30 border border-rose-200/50 dark:border-rose-900/50 p-4 rounded-2xl shadow-sm text-[13px] text-mirage-800 dark:text-mirage-200 leading-relaxed animate-in fade-in slide-in-from-top-2">
+          <div className="bg-white/80 dark:bg-mirage-900/30 border border-rose-200/50 dark:border-rose-900/50 p-4 rounded-2xl shadow-sm text-[15px] text-mirage-800 dark:text-mirage-200 leading-relaxed animate-in fade-in slide-in-from-top-2">
             {currentInspiration}
           </div>
         )}
@@ -599,8 +579,8 @@ export default function InfoTab() {
       <div className="flex flex-col gap-3 mb-2 group/journal">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-mirage-100/50 dark:bg-mirage-900/40 p-3 rounded-2xl shadow-sm gap-2">
           <div className="flex items-center gap-3 cursor-pointer select-none" onClick={() => { playClickSound(); setCollapsedTags(p => ({ ...p, ['notes']: !p['notes'] })); }}>
-            <div className="w-1.5 h-6 rounded-full bg-blue-500 shadow-sm"></div>
-            <h3 className="text-[15px] font-bold text-blue-600 dark:text-blue-400/90">冒險筆記</h3>
+            <div className="w-1.5 h-6 rounded-full bg-cyan-500 shadow-sm"></div>
+            <h3 className="text-[15px] font-bold text-blue-600 dark:text-cyan-500/90">筆記</h3>
             <ChevronDownIcon className={cn("size-5 text-mirage-400 transition-transform", collapsedTags['notes'] && "-rotate-90")} />
           </div>
 
@@ -612,13 +592,26 @@ export default function InfoTab() {
                 {JOURNAL_TAGS.map(t => <SelectItem key={t.id} value={t.id} className={cn("text-[11px] font-bold", t.color)}>{t.label}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Select value={journalSort} onValueChange={v => { playClickSound(); setJournalSort(v as any); }}>
-              <SelectTrigger className="h-8 w-20 text-[11px] font-bold bg-white dark:bg-mirage-950 border-mirage-200 dark:border-mirage-800 shadow-sm rounded-full px-2.5"><SelectValue /></SelectTrigger>
-              <SelectContent className="rounded-xl z-[9999]">
-                <SelectItem value="newest" className="text-[11px] font-bold">新到舊</SelectItem>
-                <SelectItem value="oldest" className="text-[11px] font-bold">舊到新</SelectItem>
-              </SelectContent>
-            </Select>
+            <button
+              onClick={() => {
+                playClickSound();
+                setJournalSort(prev => prev === "newest" ? "oldest" : "newest");
+              }}
+              className="flex items-center justify-center h-8 w-8 bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 shadow-sm rounded-full text-mirage-500 hover:text-primary outline-none transition-colors shrink-0"
+              title={journalSort === "newest" ? "最新" : "最舊"}
+            >
+              {journalSort === "newest" ? (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <polyline points="19 12 12 19 5 12"></polyline>
+                </svg>
+              ) : (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5"></line>
+                  <polyline points="5 12 12 5 19 12"></polyline>
+                </svg>
+              )}
+            </button>
             {!isReadOnly && (
               <button onClick={() => { playClickSound(); setEditingItem(null); setActiveModal("journal"); setCollapsedTags(p => ({ ...p, ['notes']: false })); }} className="p-1.5 text-mirage-400 hover:text-primary bg-white dark:bg-mirage-950 rounded-full shadow-sm outline-none shrink-0"><PlusIcon className="size-4" /></button>
             )}
@@ -790,7 +783,7 @@ function TrackerForm({ initialData, onSave, onCancel, inventory }: any) {
         </Popover>
       </div>
 
-      <textarea className="flex min-h-[60px] w-full rounded-xl border border-mirage-200 dark:border-mirage-800/60 bg-mirage-50 dark:bg-mirage-900 px-3 py-2 text-[12px] font-normal text-mirage-800 dark:text-mirage-200 shadow-inner resize-none leading-relaxed focus:bg-mirage-100/50 dark:focus:bg-mirage-800/30 transition-colors outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-mirage-300 dark:[&::-webkit-scrollbar-thumb]:bg-mirage-700 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent" placeholder="資源說明 (選填)..." value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} />
+      <textarea className="flex min-h-[60px] w-full rounded-xl border border-mirage-200 dark:border-mirage-800/60 bg-mirage-50 dark:bg-mirage-900 px-3 py-2 text-[13px] font-normal text-mirage-800 dark:text-mirage-200 shadow-inner resize-none leading-relaxed focus:bg-mirage-100/50 dark:focus:bg-mirage-800/30 transition-colors outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-mirage-300 dark:[&::-webkit-scrollbar-thumb]:bg-mirage-700 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent" placeholder="資源說明 (選填)..." value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} />
 
       <div className="flex justify-end items-center mt-1 pt-2 border-t border-mirage-100 dark:border-mirage-800/50">
         <div className="flex gap-2">
@@ -841,7 +834,7 @@ function JournalForm({ initialData, onSave, onCancel }: any) {
         </PopoverContent>
       </Popover>
 
-      <textarea className="flex min-h-[120px] w-full rounded-xl border border-mirage-200 dark:border-mirage-800/60 bg-mirage-50 dark:bg-mirage-900 px-3 py-2 text-[12px] font-normal text-mirage-800 dark:text-mirage-200 shadow-inner resize-none leading-relaxed focus:bg-mirage-100/50 dark:focus:bg-mirage-800/30 transition-colors outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-mirage-300 dark:[&::-webkit-scrollbar-thumb]:bg-mirage-700 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent" placeholder="筆記內容..." value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} />
+      <textarea className="flex min-h-[120px] w-full rounded-xl border border-mirage-200 dark:border-mirage-800/60 bg-mirage-50 dark:bg-mirage-900 px-3 py-2 text-[14px] font-normal text-mirage-800 dark:text-mirage-200 shadow-inner resize-none leading-relaxed focus:bg-mirage-100/50 dark:focus:bg-mirage-800/30 transition-colors outline-none [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:bg-mirage-300 dark:[&::-webkit-scrollbar-thumb]:bg-mirage-700 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent" placeholder="筆記內容..." value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} />
 
       <div className="flex justify-end items-center mt-1 pt-2 border-t border-mirage-100 dark:border-mirage-800/50">
         <div className="flex gap-2">

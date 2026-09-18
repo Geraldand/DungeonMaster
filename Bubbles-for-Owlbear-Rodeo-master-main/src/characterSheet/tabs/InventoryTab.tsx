@@ -14,6 +14,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import { parseItems } from "../../metadataHelpers/itemMetadataHelpers";
 import { getName } from "../../metadataHelpers/nameHelpers";
+import LZString from "lz-string"; // Add lz-string for decompression
 
 const SHOP_EVENT_CHANNEL = "com.yourname.character-sheet-extension/shop-events";
 const EMBERS_SYNC_CHANNEL = "eu.armindo.embers/story-sync";
@@ -68,21 +69,21 @@ const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, 
       <div className="flex flex-col min-w-0 flex-grow">
         <div className="grid grid-cols-[1fr_30px_40px_40px] gap-2 items-start w-full pr-1">
           <div className="flex flex-col gap-0.5 min-w-0">
-            <span className={cn("font-bold text-[13px] flex items-center gap-1.5 truncate", nameColor)}>
+            <span className={cn("font-bold text-[15px] flex items-center gap-1.5 truncate", nameColor)}>
               {/* 新增光球提示 */}
               {isNewItem && <div className="w-2 h-2 rounded-full bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.8)] animate-pulse shrink-0" title="新物品" />}
               {item.name}
-              {item.isAttuned && <span className="text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 px-1 py-0.5 rounded font-black leading-none shrink-0" title="需要同調">同調</span>}
+              {item.isAttuned && <span className="text-[17px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 px-1 py-0.5 rounded font-black leading-none shrink-0" title="需要同調">同調</span>}
             </span>
-            {item.cost ? <span className="text-[10px] text-amber-600 dark:text-amber-500 font-bold">{item.cost} GP</span> : null}
+            {item.cost ? <span className="text-[12px] text-amber-600 dark:text-amber-400 font-bold">{item.cost} GP</span> : null}
           </div>
           <div className="text-center font-mono font-bold text-mirage-700 dark:text-mirage-300 pt-0.5">{item.quantity}</div>
-          <div className="text-center font-mono text-mirage-500 pt-0.5">{item.weight}</div>
+          <div className="text-center font-mono text-mirage-400 pt-0.5">{item.weight}</div>
           <div className="text-center font-mono font-bold text-mirage-900 dark:text-mirage-100 pt-0.5 relative">
             <span className="group-hover/row:opacity-0 transition-opacity">{(item.weight * item.quantity).toFixed(1)}</span>
           </div>
         </div>
-        {item.description && <div className="mt-1 text-[11px] text-mirage-500 dark:text-mirage-400 whitespace-pre-wrap pr-16">{item.description}</div>}
+        {item.description && <div className="mt-1 text-[13px] text-mirage-500 dark:text-mirage-300 whitespace-pre-wrap pr-16">{item.description}</div>}
       </div>
 
       {!isReadOnly && (
@@ -119,27 +120,36 @@ const SortableInventoryItem = React.memo(function SortableInventoryItem({ item, 
 export default function InventoryTab() {
   const { token, isReadOnly } = useTokenState();
   const { updateTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
-
   const [shops, setShops] = useState<any[]>([]);
   const [isGM, setIsGM] = useState(false);
 
   useEffect(() => {
     OBR.player.getRole().then(role => setIsGM(role === "GM"));
-    
+
     const handleSync = (msg: any) => {
-      const data = msg.data;
+      let data = msg.data;
+
+      // Decompress data if it is a compressed string
+      if (typeof data === "string") {
+        try {
+          data = JSON.parse(LZString.decompressFromUTF16(data));
+        } catch (e) {
+          console.warn("Failed to decompress broadcast message", e);
+        }
+      }
+
       if (data && data.type === "SYNC_SHOPS") {
         setShops(data.shops || []);
       } else if (data && data.type === "SYNC_FULL_STATE") {
         setShops(data.data?.shops || []);
       }
     };
-    
+
     const unsub = OBR.broadcast.onMessage(EMBERS_SYNC_CHANNEL, handleSync);
-    
-    // 改為請求完整的狀態，確保商店列表更新
-    OBR.broadcast.sendMessage(EMBERS_SYNC_CHANNEL, { type: "REQUEST_SYNC" }, { destination: "ALL" });
-    
+
+    // Request shop data from GM when component mounts
+    OBR.broadcast.sendMessage(EMBERS_SYNC_CHANNEL, { type: "REQUEST_SHOPS" }, { destination: "ALL" });
+
     return () => unsub();
   }, []);
 
@@ -435,12 +445,12 @@ export default function InventoryTab() {
 
   if (totalWeight > maxCapacity) {
     weightColor = "text-red-600 dark:text-red-500";
-    barColor = "bg-red-600";
-    weightWarning = "(無法移動)";
+    barColor = "bg-red-500";
+    weightWarning = "無法移動";
   } else if (totalWeight > warningLimit) {
-    weightColor = "text-orange-600 dark:text-orange-500";
+    weightColor = "text-orange-600 dark:text-orange-400";
     barColor = "bg-orange-500";
-    weightWarning = "(背包快滿了!)";
+    weightWarning = "背包快滿了";
   }
 
   const totalGP = (currency.cp / 100) + (currency.sp / 10) + (currency.ep / 2) + currency.gp + (currency.pp * 10);
@@ -448,8 +458,8 @@ export default function InventoryTab() {
   const renderCurrencyInput = (label: string, subLabel: string, key: keyof Currency, textColorClass: string) => (
     <div className="flex flex-col items-center justify-center p-1.5 rounded-2xl bg-transparent border border-transparent transition-colors hover:bg-mirage-50/50 dark:hover:bg-mirage-800/30">
       <div className={cn("flex items-center gap-1 mb-1", textColorClass)}>
-        <span className="text-[11px] font-black">{label}</span>
-        <span className="text-[9px] font-bold opacity-70">{subLabel}</span>
+        <span className="text-[14px] font-black">{label}</span>
+        <span className="text-[12px] font-bold opacity-70">{subLabel}</span>
       </div>
       <SyncInput
         isReadOnly={isReadOnly}
@@ -490,16 +500,16 @@ export default function InventoryTab() {
 
       <div className="flex flex-col gap-3 p-4 rounded-[1.5rem] border shadow-sm bg-white dark:bg-mirage-900/40 border-mirage-200 dark:border-mirage-800">
         <div className="grid grid-cols-3 gap-2">
-          {renderCurrencyInput("金幣", "GP", "gp", "text-amber-600 dark:text-amber-500")}
+          {renderCurrencyInput("金幣", "GP", "gp", "text-amber-600 dark:text-amber-400")}
           {renderCurrencyInput("銀幣", "SP", "sp", "text-slate-500 dark:text-slate-400")}
-          {renderCurrencyInput("銅幣", "CP", "cp", "text-orange-600 dark:text-orange-500")}
+          {renderCurrencyInput("銅幣", "CP", "cp", "text-orange-600 dark:text-orange-400")}
           {renderCurrencyInput("白金幣", "PP", "pp", "text-sky-600 dark:text-sky-400")}
-          {renderCurrencyInput("銀金幣", "EP", "ep", "text-indigo-500 dark:text-indigo-400")}
+          {renderCurrencyInput("銀金幣", "EP", "ep", "text-indigo-500 dark:text-amber-300")}
           <div className="flex flex-col items-center justify-center p-1.5 rounded-2xl border border-transparent bg-transparent">
             <div className="flex flex-col items-center justify-center p-1.5 rounded-2xl border border-transparent bg-transparent relative group">
               <div className="flex items-center gap-1 mb-1">
-                <span className="text-[11px] font-black text-mirage-700 dark:text-mirage-300">總額</span>
-                <span className="text-[9px] font-bold opacity-70 text-mirage-500">GP</span>
+                <span className="text-[14px] font-black text-mirage-700 dark:text-mirage-300">總額</span>
+                <span className="text-[12px] font-bold opacity-70 text-amber-400">GP</span>
               </div>
               <div className="flex items-center gap-1 w-full">
                 <div className="flex-1 h-6 flex items-center justify-center text-[13px] font-black text-mirage-900 dark:text-mirage-50 bg-mirage-100/50 dark:bg-mirage-950/50 rounded-full shadow-inner">
@@ -521,12 +531,11 @@ export default function InventoryTab() {
                 )}
               </div>
             </div>
-            <div className="w-full h-6 flex items-center justify-center text-[13px] font-black text-mirage-900 dark:text-mirage-50 bg-mirage-100/50 dark:bg-mirage-950/50 rounded-full shadow-inner">{totalGP.toFixed(2)}</div>
           </div>
         </div>
 
         <div className="mt-2 pt-3 border-t border-mirage-100 dark:border-mirage-800/50">
-          <div className="flex justify-between text-xs font-bold mb-1.5 px-1">
+          <div className="flex justify-between text-[14px] font-bold mb-1.5 px-1">
             <span className="text-mirage-600 dark:text-mirage-400">
               負重狀況
               {weightWarning && <span className={cn("ml-1", weightColor)}>{weightWarning}</span>}
@@ -536,7 +545,7 @@ export default function InventoryTab() {
           <div className="w-full h-2.5 bg-mirage-100 dark:bg-mirage-950 rounded-full overflow-hidden shadow-inner">
             <div className={cn("h-full transition-all duration-500", barColor)} style={{ width: `${Math.min(100, (totalWeight / maxCapacity) * 100)}%` }} />
           </div>
-          <div className="text-[10px] font-bold text-mirage-400 text-right mt-1.5 pr-1">
+          <div className="text-[12px] font-bold text-mirage-400 text-right mt-1.5 pr-1">
             硬幣 {coinWeight.toFixed(1)} lb | 內容物 {itemsWeight.toFixed(1)} lb | 容器 {activeContainersWeight} lb
           </div>
         </div>

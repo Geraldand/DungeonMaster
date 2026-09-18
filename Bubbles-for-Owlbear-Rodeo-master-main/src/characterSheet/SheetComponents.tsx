@@ -3,7 +3,7 @@ import OBR from "@owlbear-rodeo/sdk";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TrashIcon, Pencil1Icon, DragHandleDots2Icon, Link2Icon } from "@radix-ui/react-icons";
+import { TrashIcon, Pencil1Icon, DragHandleDots2Icon, Link2Icon, Cross2Icon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -253,9 +253,11 @@ const getTypeBadge = (type: string) => {
   return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300";
 };
 
-export const SortableActionItem = React.memo(function SortableActionItem({ act, onEdit, onDelete, onUpdate, profBonus, tokenAbilities, isReadOnly, viewMode }: any) {
+export const SortableActionItem = React.memo(function SortableActionItem({ act, onEdit, onDelete, onUpdate,  profBonus, tokenAbilities, isReadOnly, viewMode }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: act.id });
   const [isExpanded, setIsExpanded] = useState(false);
+  // Add state for double confirmation
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.5 : 1 };
   const isGrid = viewMode === "grid";
 
@@ -271,7 +273,6 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
       mod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
     }
     
-    // 判定加值目標
     const isBothOrHit = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "hit";
     const isBothOrDmg = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "damage";
 
@@ -287,13 +288,14 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
       <div className={cn("flex items-center gap-2 px-3 py-2.5 relative group/header min-h-[40px]", !isReadOnly && !isGrid && "pl-8", !isReadOnly && isGrid && "pl-8")}>
         {!isReadOnly && <div className="absolute left-1.5 top-2.5 cursor-grab text-mirage-400 hover:text-primary p-1 outline-none" {...attributes} {...listeners}><DragHandleDots2Icon className="size-4" /></div>}
 
+        {/* 1. 恢復單純的名稱顯示 */}
         <div className="flex-1 min-w-0">
-          <span className="font-bold text-[15px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{act.name}</span>
+          <span className="font-bold text-[18px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{act.name}</span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 group-hover/header:opacity-0 transition-opacity">
           {act.type !== "note" && (
-            <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(act.type))}>
+            <span className={cn("text-[12px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(act.type))}>
               {ALL_ACTION_TYPES[act.type] || act.type}
             </span>
           )}
@@ -301,8 +303,23 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
 
         {!isReadOnly && (
           <div className="absolute right-2 flex gap-1 shrink-0 opacity-0 group-hover/header:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-sm z-10 border border-mirage-200 dark:border-mirage-700">
+            {/* 2. 將星星按鈕移到這裡，放在編輯按鈕左側，並調整大小為 size-3.5 */}
             <button onClick={(e) => { e.stopPropagation(); playClickSound(); onEdit(act); }} className="p-1 text-mirage-400 hover:text-primary outline-none"><Pencil1Icon className="size-3.5" /></button>
-            <button onClick={(e) => { e.stopPropagation(); playClickSound(); onDelete(act.id); }} className="p-1 text-mirage-400 hover:text-red-500 outline-none"><TrashIcon className="size-3.5" /></button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                playClickSound();
+                if (confirmDelete) {
+                  onDelete(act.id);
+                } else {
+                  setConfirmDelete(true);
+                  setTimeout(() => setConfirmDelete(false), 3000);
+                }
+              }}
+              className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+            >
+              {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
+            </button>
           </div>
         )}
       </div>
@@ -313,9 +330,9 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
             {showHit && (
               <button
                 onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", parseInt(toHitLabel) || 0, `${act.name} (命中)`); }}
-                className="bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-sky-200 dark:border-sky-800 cursor-pointer hover:bg-sky-100 shadow-sm hover:-translate-y-0.5 transition-transform"
+                className="bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 px-2.5 py-0.5 rounded-full text-[12px] font-bold border border-sky-200 dark:border-sky-800 cursor-pointer hover:bg-sky-100 shadow-sm hover:-translate-y-0.5 transition-transform"
               >
-                命中 {toHitLabel}
+                命中{toHitLabel}
               </button>
             )}
             {showDamage && (
@@ -331,9 +348,9 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
                   if (isBothOrDmg) dmgMod += (act.flatBonus || 0);
                   rollDice(act.damageDice || "1d4", dmgMod, `${act.name} (傷害)`);
                 }}
-                className="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-red-200 dark:border-red-800 cursor-pointer hover:bg-red-100 shadow-sm hover:-translate-y-0.5 transition-transform flex items-center"
+                className="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 px-2.5 py-0.5 rounded-full text-[12px] font-bold border border-red-200 dark:border-red-800 cursor-pointer hover:bg-red-100 shadow-sm hover:-translate-y-0.5 transition-transform flex items-center"
               >
-                擲骰 {damageLabel}
+                骰{damageLabel}
                 {act.damageType && act.damageType !== "none" && <span className="ml-1 opacity-70 font-medium">({DAMAGE_TYPES[act.damageType] || act.damageType})</span>}
               </button>
             )}
@@ -344,7 +361,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({ act, 
           <div
             onClick={() => setIsExpanded(!isExpanded)}
             className={cn(
-              "text-[13px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors",
+              "text-[15px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors",
               !isExpanded ? "line-clamp-2 overflow-hidden max-h-[3.2em]" : "whitespace-pre-wrap"
             )}
             title={!isExpanded ? "點擊展開完整說明" : "點擊收合"}
@@ -446,6 +463,8 @@ export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: t.id });
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.8 : 1 };
   const [isExpanded, setIsExpanded] = useState(false);
+  // Add state for double confirmation
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const theme = THEME_COLORS[t.color] || THEME_COLORS.amber;
   const currentIcon = TRACKER_ICONS[t.icon] || TRACKER_ICONS.circle;
 
@@ -488,7 +507,21 @@ export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, 
       {!isReadOnly && (
         <div className="absolute right-2 top-2 flex gap-1 opacity-0 group-hover/item:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-sm z-10 border border-mirage-200 dark:border-mirage-700">
           <button onClick={(e) => { e.stopPropagation(); playClickSound(); onEdit(t); }} className="p-1 text-mirage-400 hover:text-primary outline-none"><Pencil1Icon className="size-3.5" /></button>
-          <button onClick={(e) => { e.stopPropagation(); playClickSound(); if (onDelete) onDelete(t.id); }} className="p-1 text-mirage-400 hover:text-red-500 outline-none"><TrashIcon className="size-3.5" /></button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              playClickSound();
+              if (confirmDelete) {
+                if (onDelete) onDelete(t.id);
+              } else {
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 3000);
+              }
+            }}
+            className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+          >
+            {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
+          </button>
         </div>
       )}
 
@@ -497,14 +530,14 @@ export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, 
 
         <div className="flex items-center gap-2 flex-grow min-w-0">
           <div className={cn("flex items-center justify-center shrink-0 drop-shadow-sm", theme.text)}>{currentIcon}</div>
-          <span className={cn("font-bold text-[14px] truncate flex-grow flex items-center", "text-mirage-900 dark:text-mirage-50")}>
+          <span className={cn("font-bold text-[17px] truncate flex-grow flex items-center", "text-mirage-900 dark:text-mirage-50")}>
             {displayName || "未命名"}
             {linkedItem && <span title="已綁定物品" className="flex items-center"><Link2Icon className="size-3.5 ml-1.5 shrink-0 text-mirage-400" /></span>}
           </span>
           {t.restType && t.restType !== "none" && (
-            <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm shrink-0",
-              t.restType === "short" ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" :
-                "bg-blue-500/15 text-blue-600 dark:text-blue-400")}
+            <span className={cn("text-[13px] px-2 py-0.5 rounded-full font-bold shadow-sm shrink-0",
+              t.restType === "short" ? "bg-emerald-500/15 text-emerald-600 dark:text-green-300" :
+                "bg-blue-500/15 text-blue-600 dark:text-blue-300")}
             >
               {t.restType === "short" ? "短休" : "長休"}
             </span>
@@ -552,7 +585,7 @@ export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, 
 
       {t.description && (
         <div className="px-3 pb-3 pt-0 w-full min-w-0" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setIsExpanded(!isExpanded); }}>
-          <div className={cn("text-[13px] text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words", !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]")} title={!isExpanded ? "點擊展開" : "點擊折疊"}>
+          <div className={cn("text-[14px] text-mirage-700 dark:text-mirage-200 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words", !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]")} title={!isExpanded ? "點擊展開" : "點擊折疊"}>
             {t.description}
           </div>
         </div>
@@ -568,6 +601,8 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.8 : 1 };
   const tagInfo = JOURNAL_TAGS.find(t => t.id === card.tag);
   const [isExpanded, setIsExpanded] = useState(false);
+  // Add state for double confirmation
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
     <div ref={setNodeRef} style={style} className={cn("flex flex-col bg-white/80 dark:bg-mirage-900/30 rounded-2xl border border-mirage-200/50 dark:border-mirage-800/40 shadow-sm transition-shadow overflow-hidden relative group/item",
@@ -577,7 +612,7 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
 
       {tagInfo && (
         <div className="absolute right-3 top-2.5 transition-opacity duration-200 group-hover/item:opacity-0 pointer-events-none">
-          <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm", tagInfo.bg, tagInfo.color)}>
+          <span className={cn("text-[13px] px-2 py-0.5 rounded-full font-bold shadow-sm", tagInfo.bg, tagInfo.color)}>
             {tagInfo.label}
           </span>
         </div>
@@ -586,7 +621,21 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
       {!isReadOnly && (
         <div className="absolute right-2 top-2 flex gap-1 opacity-0 group-hover/item:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-sm z-10 border border-mirage-200 dark:border-mirage-700">
           <button onClick={(e) => { e.stopPropagation(); playClickSound(); onEdit(card); }} className="p-1 text-mirage-400 hover:text-primary outline-none"><Pencil1Icon className="size-3.5" /></button>
-          <button onClick={(e) => { e.stopPropagation(); playClickSound(); if (onDelete) onDelete(card.id); }} className="p-1 text-mirage-400 hover:text-red-500 outline-none"><TrashIcon className="size-3.5" /></button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              playClickSound();
+              if (confirmDelete) {
+                if (onDelete) onDelete(card.id);
+              } else {
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 3000);
+              }
+            }}
+            className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+          >
+            {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
+          </button>
         </div>
       )}
 
@@ -594,7 +643,7 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
         {!isReadOnly && <div className="cursor-grab text-mirage-400 hover:text-primary outline-none shrink-0 mt-0.5" {...attributes} {...listeners}><DragHandleDots2Icon className="size-4" /></div>}
 
         <div className="flex flex-col flex-grow min-w-0 pr-14">
-          <span className={cn("font-bold text-[14px] truncate w-full", THEME_COLORS[card.color]?.text || "text-mirage-900 dark:text-mirage-50")}>
+          <span className={cn("font-bold text-[17px] truncate w-full", THEME_COLORS[card.color]?.text || "text-mirage-900 dark:text-mirage-50")}>
             {card.title || "無標題"}
           </span>
         </div>
@@ -602,7 +651,7 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
 
       {card.content && (
         <div className="px-3 pb-3 flex-grow min-w-0" onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setIsExpanded(!isExpanded); }}>
-          <div className={cn("text-[13px] text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words", !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]")} title={!isExpanded ? "展開顯示" : "點擊收合"}>
+          <div className={cn("text-[14px] text-mirage-700 dark:text-mirage-200 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words", !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]")} title={!isExpanded ? "展開顯示" : "點擊收合"}>
             {card.content}
           </div>
         </div>
@@ -841,6 +890,7 @@ export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSa
 export const SpellForm = ({ initialData, defaultLevel, onSave, onCancel, role, inventory }: any) => {
   const [form, setForm] = useState<any>({
     name: "", level: defaultLevel, description: "",
+    range: initialData?.range || "", // Initialize range property
     rollStat: "none", isProficient: true, addModToDamage: false, damageDice: "1d8", damageType: "none",
     castingTime: "action",
     duration: initialData?.duration === "instantaneous" ? "瞬間" : (initialData?.duration || "瞬間"),
@@ -964,6 +1014,7 @@ export const SpellForm = ({ initialData, defaultLevel, onSave, onCancel, role, i
           </div>
 
           <div className="flex w-full items-center gap-2 h-11">
+            {/* Casting Time and Ritual */}
             <div className="flex w-[160px] items-center bg-mirage-50 dark:bg-mirage-900 rounded-2xl border border-mirage-200 dark:border-mirage-800/60 shadow-sm overflow-hidden h-full p-1 transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30 shrink-0 gap-1">
               <Select value={form.castingTime || "action"} onValueChange={v => setForm({ ...form, castingTime: v })}>
                 <SelectTrigger className="flex-1 h-full border-none bg-transparent shadow-none focus:ring-0 text-xs font-bold rounded-xl text-mirage-600 dark:text-mirage-300 outline-none px-2 hover:bg-mirage-200/50 dark:hover:bg-mirage-800/50 transition-colors"><SelectValue /></SelectTrigger>
@@ -981,6 +1032,8 @@ export const SpellForm = ({ initialData, defaultLevel, onSave, onCancel, role, i
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
               </button>
             </div>
+            
+            {/* Duration and Concentration */}
             <div className="flex-1 h-full flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-2xl border border-mirage-200 dark:border-mirage-800/60 shadow-sm overflow-hidden p-1 transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30 gap-1 px-2">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-mirage-400 shrink-0 ml-1"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
               <input type="text" placeholder="持續時間" value={form.duration || ""} onChange={e => setForm({ ...form, duration: e.target.value })} className="w-full h-full bg-transparent text-xs font-bold outline-none text-mirage-900 dark:text-mirage-50 placeholder:text-mirage-400 px-1" />
@@ -992,19 +1045,28 @@ export const SpellForm = ({ initialData, defaultLevel, onSave, onCancel, role, i
           </div>
 
           <div className="flex w-full items-center bg-mirage-50 dark:bg-mirage-900 rounded-2xl border border-mirage-200 dark:border-mirage-800/60 shadow-sm overflow-hidden h-11 divide-x divide-mirage-200 dark:divide-mirage-800 transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30">
+            {/* Components */}
             <div className="flex items-center px-2 shrink-0 bg-transparent h-full gap-0.5">
-              <span className="text-[10px] font-bold text-mirage-500 mr-1.5 ml-1">要素</span>
+              <span className="text-[13px] font-bold text-mirage-300 mr-1.5 ml-1">要素</span>
               <button onClick={(e) => { e.preventDefault(); playClickSound(); setForm({ ...form, hasVerbal: !form.hasVerbal }); }}
-                className={getToggleClass(form.hasVerbal)} title="聲音 (V)">
+                className={getToggleClass(form.hasVerbal)} title="聲音">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></svg>
               </button>
               <button onClick={(e) => { e.preventDefault(); playClickSound(); setForm({ ...form, hasSomatic: !form.hasSomatic }); }}
-                className={getToggleClass(form.hasSomatic)} title="手勢 (S)">
+                className={getToggleClass(form.hasSomatic)} title="手勢">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4" /><path d="M14 10V5a2 2 0 0 0-4 0v5" /><path d="M10 10.5V4a2 2 0 0 0-4 0v8.5" /><path d="M6 14v-1.5a2 2 0 0 0-4 0v4a8 8 0 0 0 8 8h2a8 8 0 0 0 8-8V7a2 2 0 0 0-4 0v5" /></svg>
               </button>
             </div>
+            
+            {/* Materials */}
             <div className="flex-1 h-full flex items-center px-3">
-              <input type="text" placeholder="耗材 (如: 價值 100gp 的珍珠)" value={form.materials || ""} onChange={e => setForm({ ...form, materials: e.target.value })} className="w-full h-full bg-transparent text-xs font-bold outline-none text-mirage-900 dark:text-mirage-50 placeholder:text-mirage-400" />
+              <input type="text" placeholder="耗材" value={form.materials || ""} onChange={e => setForm({ ...form, materials: e.target.value })} className="w-full h-full bg-transparent text-xs font-bold outline-none text-mirage-900 dark:text-mirage-50 placeholder:text-mirage-400" />
+            </div>
+
+            {/* Range */}
+            <div className="flex w-[110px] h-full items-center px-2 gap-1 shrink-0 bg-transparent">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-mirage-400 shrink-0 ml-1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              <input type="text" placeholder="距離" value={form.range || ""} onChange={e => setForm({ ...form, range: e.target.value })} className="w-full h-full bg-transparent text-xs font-bold outline-none text-mirage-900 dark:text-mirage-50 placeholder:text-mirage-400 px-1" />
             </div>
           </div>
 

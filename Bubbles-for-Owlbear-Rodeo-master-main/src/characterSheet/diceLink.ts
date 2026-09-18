@@ -6,7 +6,7 @@ function generateDiceId() {
   return Math.random().toString(36).substring(2, 9);
 }
 
-export async function rollDice(diceString: string, modifier: number = 0, label: string = "擲骰") {
+export async function rollDice(diceString: string, modifier: number = 0, label: string = "Roll", tokenId?: string) {
   const match = diceString.toLowerCase().trim().match(/^(\d*)d(\d+)$/);
   if (!match) {
     console.warn("無法解析骰子格式:", diceString);
@@ -39,11 +39,9 @@ export async function rollDice(diceString: string, modifier: number = 0, label: 
 
   const commandPayload = {
     id: generateDiceId(),
-    roll: rollPayload
+    roll: rollPayload,
+    tokenId: tokenId // 加上這行
   };
-
-  console.log("發送設定選骰盤指令:", commandPayload);
-
   await OBR.player.setMetadata({
     [DICE_COMMAND_ID]: commandPayload
   });

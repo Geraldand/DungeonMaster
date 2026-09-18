@@ -33,12 +33,10 @@ const generateItemsHash = (items: any[]) => {
 
 const CATEGORIES_META_ID = getPluginId("global_categories");
 const DEFAULT_CATEGORIES = [
-  { id: "player", label: " ''冒險小隊?''  ", color: "text-sky-400", bg: "bg-sky-400" },
+  { id: "player", label: "冒險小隊", color: "text-sky-400", bg: "bg-sky-400" },
   { id: "monster", label: "充滿敵意的存在...", color: "text-red-400", bg: "bg-red-500" },
   { id: "npc", label: "未知立場的他人...", color: "text-amber-400", bg: "bg-amber-400" },
 ];
-
-
 
 const COLOR_OPTIONS = [
   { color: "text-slate-500", bg: "bg-slate-500" },
@@ -87,6 +85,22 @@ function DebouncedWheelInput({ value, onChange, className }: { value: number; on
 export default function BulkEditor() {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  
+  // Setup random titles for GM
+  const gmTitles = [
+    "這次要移動什麼呢...",
+    "這次該派誰出馬呢？",
+    "在陰影中指手畫腳...",
+    "給他們來點小驚喜",
+    "你翻開了下一頁...",
+    "這群倒楣鬼快到了...",
+    "你正冷眼看著一切",
+    "這是...龍與地下城....",
+    "要不要擲個暗骰?",
+    "總覽資訊"
+  ];
+  const [headerTitle] = useState(() => gmTitles[Math.floor(Math.random() * gmTitles.length)]);
+
   const [mapSelection, setMapSelection] = useState<string[]>([]);
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
     const savedMode = localStorage.getItem("bulkEditorViewMode");
@@ -106,6 +120,9 @@ export default function BulkEditor() {
   const [bulkPerm, setBulkPerm] = useState("unchanged");
   const [bulkCategory, setBulkCategory] = useState("unchanged");
   const lastItemsHashRef = useRef<string>("");
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const hasLongPressed = useRef(false); // Add this flag to track actual long press execution
 
   useEffect(() => {
     localStorage.setItem("bulkEditorViewMode", viewMode);
@@ -160,7 +177,7 @@ export default function BulkEditor() {
         
         return () => unsubs.forEach(u => u());
       } catch (error) {
-        console.error("BulkEditor 發生錯誤:", error);
+        console.error("BulkEditor error:", error);
       }
     };
 
@@ -202,7 +219,7 @@ export default function BulkEditor() {
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
         const metadata = (item.metadata[getPluginId("metadata")] as any) || {};
-        const actualCurrentPerm = metadata.sheetPermission || "edit"; // 取得轉換前的實際權限
+        const actualCurrentPerm = metadata.sheetPermission || "edit";
         metadata.sheetPermission = nextPerm;
         item.metadata[getPluginId("metadata")] = metadata;
 
@@ -210,12 +227,11 @@ export default function BulkEditor() {
         const currentText = (item as any).text?.plainText || "";
         const currentItemName = item.name || currentText;
 
-        // 【完美名稱判斷邏輯】
         let realName = savedName;
         if (actualCurrentPerm !== "hidden") {
-          realName = currentItemName; // 如果原本沒隱藏，畫面的名字就是絕對真理
+          realName = currentItemName;
         } else if (currentItemName.trim() !== "") {
-          realName = currentItemName; // 如果原本隱藏，但畫面上卻有名字，代表 GM 手動偷改了！
+          realName = currentItemName;
         }
 
         if (nextPerm === "hidden") {
@@ -272,7 +288,6 @@ export default function BulkEditor() {
         if (bulkAc.trim() !== "") meta[ARMOR_CLASS_METADATA_ID] = parseInt(bulkAc) || 0;
         if (bulkCategory !== "unchanged") meta.sheetCategory = bulkCategory;
         
-        // 覆蓋以下的 bulkPerm 區塊
         if (bulkPerm !== "unchanged") {
           const actualCurrentPerm = meta.sheetPermission || "edit";
           meta.sheetPermission = bulkPerm;
@@ -309,6 +324,37 @@ export default function BulkEditor() {
     setSelectedForBulk(new Set());
   };
 
+  // Process bulk initiative roll locally and dispatch directly to the initiative tracker
+  const handleBulkInitiative = async () => {
+    if (selectedForBulk.size === 0) return;
+    playClickSound();
+
+    await OBR.scene.items.updateItems(Array.from(selectedForBulk), (items) => {
+      for (const item of items) {
+        const tokenData = tokens.find(t => t.item.id === item.id);
+        const dexScore = tokenData?.abilities?.dex || 10;
+        const dexMod = Math.floor((dexScore - 10) / 2);
+        
+        const roll = Math.floor(Math.random() * 20) + 1;
+        const total = roll + dexMod;
+
+        const INITIATIVE_META_ID = "com.pretty-initiative/metadata";
+        const initMeta = (item.metadata[INITIATIVE_META_ID] as any) || {
+          active: false,
+          ready: true,
+          group: 1, 
+          groupIndex: -1
+        };
+
+        initMeta.count = total.toString();
+        item.metadata[INITIATIVE_META_ID] = initMeta;
+      }
+    });
+
+    setIsBulkEditMode(false);
+    setSelectedForBulk(new Set());
+  };
+
   useEffect(() => {
     if (mapSelection.length > 0) {
       const firstSelectedId = mapSelection[0];
@@ -340,7 +386,7 @@ export default function BulkEditor() {
       
       <div className="flex-none flex flex-col gap-3 p-4 pb-3 border-b border-mirage-200 dark:border-mirage-800 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md z-30 shadow-sm">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-black tracking-tight shrink-0">總覽管理</h2>
+          <h2 className="text-lg font-black tracking-tight shrink-0">{headerTitle}</h2>
           
           <div className="flex items-center gap-2">
             <div className="flex items-center bg-mirage-200/50 dark:bg-mirage-800/50 rounded-full p-1 gap-1 mr-1 shrink-0">
@@ -573,7 +619,29 @@ export default function BulkEditor() {
                               isSelected || isSelectedOnMap ? "border-[#bb99ff]" : "border-mirage-100 dark:border-mirage-800 hover:border-[#bb99ff]/50",
                               isFaded ? "opacity-30 grayscale-[50%]" : "opacity-100"
                             )}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0) return;
+                              if (isBulkEditMode) return;
+                              
+                              hasLongPressed.current = false;
+                              longPressTimer.current = setTimeout(() => {
+                                hasLongPressed.current = true;
+                                playClickSound();
+                                window.openCharacterSheet && window.openCharacterSheet(t.item.id);
+                              }, 500);
+                            }}
+                            onPointerUp={() => {
+                              if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                            }}
+                            onPointerLeave={() => {
+                              if (longPressTimer.current) clearTimeout(longPressTimer.current);
+                            }}
                             onClick={() => {
+                              if (hasLongPressed.current) {
+                                hasLongPressed.current = false;
+                                return;
+                              }
+                              
                               playClickSound();
                               if (isBulkEditMode) {
                                 toggleBulkSelection(t.item.id);
@@ -582,11 +650,7 @@ export default function BulkEditor() {
                                 else OBR.player.select([t.item.id]);
                               }
                             }}
-                            onDoubleClick={() => {
-                              playClickSound();
-                              window.openCharacterSheet && window.openCharacterSheet(t.item.id);
-                            }}
-                            title="點擊選取，雙擊開啟角色卡"
+                            title="點擊選取，長按開啟角色卡"
                           >
                             {isBulkEditMode && (
                               <div className="absolute top-2 left-2 z-10">
@@ -639,11 +703,11 @@ export default function BulkEditor() {
           </div>
           <div className="flex items-center gap-2 mt-1">
             <Select value={bulkCategory} onValueChange={setBulkCategory}>
-              <SelectTrigger className="w-1/3 h-9 rounded-full font-bold text-xs bg-mirage-50 dark:bg-mirage-900 border-mirage-200 outline-none"><SelectValue placeholder="變更標籤" /></SelectTrigger>
+              <SelectTrigger className="flex-1 h-9 rounded-full font-bold text-xs bg-mirage-50 dark:bg-mirage-900 border-mirage-200 outline-none"><SelectValue placeholder="變更標籤" /></SelectTrigger>
               <SelectContent className="rounded-2xl z-[9999]"><SelectItem value="unchanged" className="rounded-xl">不變</SelectItem>{fullCategories.map(c => <SelectItem key={c.id} value={c.id} className={cn("rounded-xl text-xs font-bold", c.color)}>{c.label}</SelectItem>)}</SelectContent>
             </Select>
             <Select value={bulkPerm} onValueChange={setBulkPerm}>
-              <SelectTrigger className="w-1/3 h-9 rounded-full font-bold text-xs bg-mirage-50 dark:bg-mirage-900 border-mirage-200 outline-none"><SelectValue placeholder="變更權限" /></SelectTrigger>
+              <SelectTrigger className="flex-1 h-9 rounded-full font-bold text-xs bg-mirage-50 dark:bg-mirage-900 border-mirage-200 outline-none"><SelectValue placeholder="變更權限" /></SelectTrigger>
               <SelectContent className="rounded-2xl z-[9999]">
                 <SelectItem value="unchanged" className="rounded-xl font-bold">不變</SelectItem>
                 <SelectItem value="edit" className="rounded-xl text-emerald-600 font-bold">開放編輯</SelectItem>
@@ -652,8 +716,11 @@ export default function BulkEditor() {
                 <SelectItem value="hidden" className="rounded-xl text-red-500 font-bold">隱藏</SelectItem>
               </SelectContent>
             </Select>
-            <Button onClick={handleApplyBulkEdit} disabled={selectedForBulk.size === 0} variant="ghost" className="w-1/3 h-9 rounded-full font-black text-sm shadow-sm flex items-center justify-center gap-1 border-none transition-opacity hover:opacity-80" style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}>
-              <CheckIcon className="size-4" /> 執行 ({selectedForBulk.size})
+            <Button onClick={handleBulkInitiative} disabled={selectedForBulk.size === 0} variant="outline" className="flex-1 h-9 rounded-full font-black text-xs shadow-sm flex items-center justify-center gap-1 border-mirage-200 dark:border-mirage-700 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors">
+              擲先攻
+            </Button>
+            <Button onClick={handleApplyBulkEdit} disabled={selectedForBulk.size === 0} variant="ghost" className="flex-1 h-9 rounded-full font-black text-xs shadow-sm flex items-center justify-center gap-1 border-none transition-opacity hover:opacity-80" style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}>
+              <CheckIcon className="size-4" /> 執行
             </Button>
           </div>
         </div>

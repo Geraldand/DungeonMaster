@@ -1,9 +1,10 @@
+// 檔案路徑: src/characterSheet/tabs/SpellsTab.tsx
 import { useState } from "react";
 import { useTokenState, useTokenDispatch } from "../TokenContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { PlusIcon, ChevronDownIcon, Pencil1Icon, TrashIcon, ClockIcon, StarIcon, DragHandleDots2Icon, SpeakerLoudIcon, HandIcon, BookmarkIcon, UploadIcon, DownloadIcon, Cross2Icon } from "@radix-ui/react-icons";
+import { PlusIcon, ChevronDownIcon, Pencil1Icon, TrashIcon, ClockIcon, StarIcon, DragHandleDots2Icon, SpeakerLoudIcon, HandIcon, BookmarkIcon, UploadIcon, DownloadIcon, Cross2Icon, ListBulletIcon, GridIcon, CheckIcon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
@@ -15,6 +16,7 @@ import { SPELLS_METADATA_ID, SPELLCASTING_ABILITY_METADATA_ID, SPELL_SLOTS_METAD
 import { PLUGIN_METADATA_ID } from "@/getPluginId";
 import { getAbilityModifier, formatModifier, getSpellSaveDC } from "@/dndCalculations";
 import { MAX_SPELL_SLOTS, DAMAGE_TYPES } from "@/constants/dndSettings";
+import { Checkbox } from "@/components/ui/checkbox";
 
 const getStatTheme = (stat: string) => {
   const themes: Record<string, any> = {
@@ -51,7 +53,14 @@ const DURATION_LABELS: Record<string, string> = {
   "8 hours": "8 小時",
   "24 hours": "24 小時"
 };
-
+const CASTING_TIME_LABELS: Record<string, string> = {
+  "action": "主要動作",
+  "bonus_action": "附贈動作",
+  "reaction": "反應",
+  "1 minute": "1 分鐘",
+  "10 minutes": "10 分鐘",
+  "1 hour": "1 小時"
+};
 const getTypeBadge = (type: string) => {
   if (type === "bonus_action") return "bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300";
   if (type === "reaction") return "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300";
@@ -61,35 +70,54 @@ const getTypeBadge = (type: string) => {
 // ==========================================
 // 法術書專用卡片元件
 // ==========================================
-const SpellbookCard = ({ spell, onEdit, onDelete, onPrepare }: any) => {
+const SpellbookCard = ({ spell, onEdit, onDelete, onPrepare, onUnprepare, isPrepared,  isBulkMode, isSelected, onToggleSelect, viewMode }: any) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false); // 負責控制展開狀態
+  const [isExpanded, setIsExpanded] = useState(false);
 
+  // List mode render
+  if (isBulkMode) {
+    return (
+      <label className={cn("flex items-center gap-3 p-2.5 bg-white dark:bg-mirage-900/40 border border-mirage-200/60 dark:border-mirage-800/50 rounded-xl cursor-pointer hover:bg-mirage-50 dark:hover:bg-mirage-800/50 transition-colors shadow-sm", isSelected ? "border-[#bb99ff]/50 bg-[#bb99ff]/5 dark:bg-[#bb99ff]/10" : "", viewMode === "grid" ? "h-full flex-col justify-center text-center" : "mb-1.5")}>
+        <Checkbox checked={isSelected} onCheckedChange={() => onToggleSelect(spell.name)} className="w-4 h-4 rounded-full shrink-0" />
+        <span className={cn("font-bold text-[15px] text-mirage-900 dark:text-mirage-50", viewMode === "grid" ? "w-full line-clamp-2" : "truncate flex-1")}>{spell.name}</span>
+      </label>
+    );
+  }
+
+  // Normal card render
   return (
-    <div className="relative group bg-white dark:bg-mirage-900/40 border border-mirage-200/60 dark:border-mirage-800/50 rounded-2xl shadow-sm transition-shadow hover:shadow-md flex flex-col overflow-hidden mb-2">
+    <div className={cn("relative group border border-mirage-200/60 dark:border-mirage-800/50 rounded-2xl shadow-sm transition-all flex flex-col overflow-hidden", isPrepared ? "opacity-60 grayscale-[30%] bg-mirage-50/50 dark:bg-mirage-950/40" : "bg-white dark:bg-mirage-900/40 hover:shadow-md", viewMode === "grid" ? "h-full" : "mb-2")}>
       <div className="flex items-center gap-2 px-3 py-2.5 relative min-h-[40px]">
         <div className="flex-1 min-w-0">
-          <span className="font-bold text-[15px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{spell.name}</span>
+          <span className="font-bold text-[17px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{spell.name}</span>
         </div>
         
-        {/* 施法時間標籤 (懸停時隱藏以免與按鈕重疊) */}
         <div className="flex items-center gap-1.5 shrink-0 transition-opacity group-hover:opacity-0">
           {spell.castingTime && (
-            <span className={cn("text-[10px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
-              {spell.castingTime === "action" ? "主要動作" : spell.castingTime === "bonus_action" ? "附贈動作" : spell.castingTime === "reaction" ? "反應" : spell.castingTime}
+            <span className={cn("text-[13px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
+              {CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
             </span>
           )}
         </div>
 
-        {/* 懸停時顯示的右上角膠囊按鈕群 */}
         <div className="absolute right-2 flex gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-sm z-10 border border-mirage-200 dark:border-mirage-700">
-          <button
-            onClick={(e) => { e.stopPropagation(); onPrepare(spell); }}
-            className="p-1 text-mirage-400 hover:text-[#bb99ff] outline-none transition-colors"
-            title="記住法術"
-          >
-            <BookmarkIcon className="size-3.5" />
-          </button>
+          {isPrepared ? (
+            <button
+              onClick={(e) => { e.stopPropagation(); playClickSound(); onUnprepare(spell.name); }}
+              className="p-1 text-[#bb99ff] hover:text-red-400 outline-none transition-colors"
+              title="取消記憶 (從法術清單移除)"
+            >
+              <BookmarkIcon className="size-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              onClick={(e) => { e.stopPropagation(); playClickSound(); onPrepare(spell); }}
+              className="p-1 text-mirage-400 hover:text-[#bb99ff] outline-none transition-colors"
+              title="記住法術"
+            >
+              <BookmarkIcon className="size-3.5" />
+            </button>
+          )}
           <button
             onClick={(e) => { e.stopPropagation(); playClickSound(); onEdit(spell.id); }}
             className="p-1 text-mirage-400 hover:text-primary outline-none transition-colors"
@@ -116,28 +144,32 @@ const SpellbookCard = ({ spell, onEdit, onDelete, onPrepare }: any) => {
         </div>
       </div>
 
-      {/* 法術屬性標籤 (儀式, 耗材, 持續時間等) */}
-      {(spell.isRitual || spell.materials || spell.duration || spell.hasVerbal || spell.hasSomatic) && (
-        <div className="px-3 pb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
+      {(spell.isRitual || spell.materials || spell.duration || spell.range || spell.hasVerbal || spell.hasSomatic) && (
+        <div className="px-3 pb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-bold text-mirage-500 dark:text-mirage-400">
+          {spell.range && (
+            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400" title="距離">
+              <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              {spell.range}
+            </span>
+          )}
           {spell.duration && (
-            <span className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
+            <span className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400" title="持續時間">
               <ClockIcon className="size-3" />
               {DURATION_LABELS[spell.duration] || spell.duration}
             </span>
           )}
-          {spell.hasVerbal && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-400" title="言語 (V)"><SpeakerLoudIcon className="size-3" /></span>}
-          {spell.hasSomatic && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-400" title="姿勢 (S)"><HandIcon className="size-3" /></span>}
-          {spell.isRitual && <span className="flex items-center gap-0.5 text-indigo-500 dark:text-indigo-400"><StarIcon className="size-3" /> 儀式</span>}
-          {spell.materials && <div className="text-amber-600 dark:text-amber-500 italic w-full flex items-center truncate mt-0.5" title={`材料: ${spell.materials}`}><span className="opacity-50 mr-1.5">材料</span> : {spell.materials}</div>}
+          {spell.hasVerbal && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-300" title="言語(V)"><SpeakerLoudIcon className="size-3" /></span>}
+          {spell.hasSomatic && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-300" title="姿勢(S)"><HandIcon className="size-3" /></span>}
+          {spell.isRitual && <span className="flex items-center gap-0.5 text-cyan-400 dark:text-violet-400"><StarIcon className="size-3" /> 儀式</span>}
+          {spell.materials && <span className="text-amber-600 dark:text-amber-300 break-words max-w-full mt-0.5" title={`材料: ${spell.materials}`}><span className="opacity-50 mr-1">材料:</span>{spell.materials}</span>}
         </div>
       )}
 
-      {/* 法術說明 */}
       {spell.description && (
         <div
           onClick={() => setIsExpanded(!isExpanded)}
           className={cn(
-            "px-3 pb-3 text-[13px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words",
+            "px-3 pb-3 text-[14px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words",
             !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]"
           )}
           title={!isExpanded ? "點擊展開完整內容" : "點擊收起內容"}
@@ -148,13 +180,15 @@ const SpellbookCard = ({ spell, onEdit, onDelete, onPrepare }: any) => {
     </div>
   );
 };
+
 // ==========================================
 // 主法術列表卡片元件
 // ==========================================
 function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArrayItem, deleteTokenArrayItem, viewMode, setEditingSpellId, statTheme }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: spell.id });
   const [isExpanded, setIsExpanded] = useState(false);
-
+  // Add state for double confirmation
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.5 : 1 };
 
   return (
@@ -162,12 +196,12 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
       <div className={cn("flex items-center gap-2 px-3 py-2.5 relative group/spheader min-h-[40px]", !isReadOnly && "pl-8")}>
         {!isReadOnly && <div className="absolute left-1.5 top-2.5 cursor-grab text-mirage-400 hover:text-primary p-1 outline-none" {...attributes} {...listeners}><DragHandleDots2Icon className="size-4" /></div>}
         <div className="flex-1 min-w-0">
-          <span className="font-bold text-[15px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{spell.name}</span>
+          <span className="font-bold text-[17px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{spell.name}</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0 group-hover/spheader:opacity-0 transition-opacity">
           {spell.castingTime && (
-            <span className={cn("text-[12px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
-              {spell.castingTime === "action" ? "主要動作" : spell.castingTime === "bonus_action" ? "附贈動作" : spell.castingTime === "reaction" ? "反應" : spell.castingTime}
+            <span className={cn("text-[13px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(spell.castingTime))}>
+              {CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
             </span>
           )}
         </div>
@@ -183,15 +217,35 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
             >
               <Pencil1Icon className="size-3.5" />
             </button>
-            <button onClick={(e) => { e.stopPropagation(); playClickSound(); deleteTokenArrayItem(SPELLS_METADATA_ID, spell.id); }} className="p-1 text-mirage-400 hover:text-red-500 outline-none"><TrashIcon className="size-3.5" /></button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                playClickSound();
+                if (confirmDelete) {
+                  deleteTokenArrayItem(SPELLS_METADATA_ID, spell.id);
+                } else {
+                  setConfirmDelete(true);
+                  setTimeout(() => setConfirmDelete(false), 3000);
+                }
+              }}
+              className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+            >
+              {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
+            </button>
           </div>
         )}
       </div>
 
-      {(spell.isRitual || spell.materials || spell.duration || spell.hasVerbal || spell.hasSomatic) && (
-        <div className="px-3 pb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
+      {(spell.isRitual || spell.materials || spell.duration || spell.range || spell.hasVerbal || spell.hasSomatic) && (
+        <div className="px-3 pb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-bold text-mirage-500 dark:text-mirage-400">
+          {spell.range && (
+            <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400" title="距離">
+              <svg className="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              {spell.range}
+            </span>
+          )}
           {spell.duration && (
-            <span className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400">
+            <span className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400" title="持續時間">
               <ClockIcon className="size-3" />
               {DURATION_LABELS[spell.duration] || spell.duration}
             </span>
@@ -199,7 +253,7 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
           {spell.hasVerbal && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-400" title="言語 (V)"><SpeakerLoudIcon className="size-3" /></span>}
           {spell.hasSomatic && <span className="flex items-center gap-0.5 text-mirage-600 dark:text-mirage-400" title="姿勢 (S)"><HandIcon className="size-3" /></span>}
           {spell.isRitual && <span className="flex items-center gap-0.5 text-indigo-500 dark:text-indigo-400"><StarIcon className="size-3" /> 儀式</span>}
-          {spell.materials && <div className="text-amber-600 dark:text-amber-500 italic w-full flex items-center truncate mt-0.5" title={`材料: ${spell.materials}`}><span className="opacity-50 mr-1.5">材料</span> : {spell.materials}</div>}
+          {spell.materials && <span className="text-amber-600 dark:text-amber-500 break-words max-w-full mt-0.5" title={`材料: ${spell.materials}`}><span className="opacity-70 mr-1">材料:</span>{spell.materials}</span>}
         </div>
       )}
 
@@ -214,8 +268,8 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
               const isBothOrHit = !spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "hit";
               if (isBothOrHit) hitMod += (spell.flatBonus || 0);
               rollDice("1d20", hitMod, `${spell.name} (法術攻擊)`);
-            }} className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer shadow-sm hover:-translate-y-0.5 transition-transform flex items-center justify-center gap-1", statTheme.cardBtn)}>
-                    {formatModifier((spell.rollStat && spell.rollStat !== "none" ? getAbilityModifier(token.abilities[spell.rollStat as keyof typeof token.abilities] || 10) : 0) + (spell.isProficient ? profBonus : 0) + ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "hit") ? (spell.flatBonus || 0) : 0))}
+            }} className={cn("px-2.5 py-0.5 rounded-full text-[12px] font-bold border cursor-pointer shadow-sm hover:-translate-y-0.5 transition-transform flex items-center justify-center gap-1", statTheme.cardBtn)}>
+                    命中 {formatModifier((spell.rollStat && spell.rollStat !== "none" ? getAbilityModifier(token.abilities[spell.rollStat as keyof typeof token.abilities] || 10) : 0) + (spell.isProficient ? profBonus : 0) + ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "hit") ? (spell.flatBonus || 0) : 0))}
             </button>
           )}
           {(spell.hasDamage ?? spell.hasRoll) && (
@@ -228,8 +282,8 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
               const isBothOrDmg = !spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage";
               if (isBothOrDmg) dmgMod += (spell.flatBonus || 0);
               rollDice(spell.damageDice || "1d4", dmgMod, `${spell.name} (法術傷害)`);
-            }} className={cn("px-2.5 py-0.5 rounded-full text-[11px] font-bold border cursor-pointer shadow-sm hover:-translate-y-0.5 transition-transform flex items-center justify-center gap-1", statTheme.cardBtn)}>
-                    {spell.damageDice || ""}{(spell.rollStat !== "none" && spell.addModToDamage) || ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage") && spell.flatBonus) ? formatModifier((spell.rollStat !== "none" && spell.addModToDamage ? getAbilityModifier(token.abilities[spell.rollStat as keyof typeof token.abilities] || 10) : 0) + ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage") ? (spell.flatBonus || 0) : 0)) : ""}
+            }} className={cn("px-2.5 py-0.5 rounded-full text-[12px] font-bold border cursor-pointer shadow-sm hover:-translate-y-0.5 transition-transform flex items-center justify-center gap-1", statTheme.cardBtn)}>
+                    骰 {spell.damageDice || ""}{(spell.rollStat !== "none" && spell.addModToDamage) || ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage") && spell.flatBonus) ? formatModifier((spell.rollStat !== "none" && spell.addModToDamage ? getAbilityModifier(token.abilities[spell.rollStat as keyof typeof token.abilities] || 10) : 0) + ((!spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage") ? (spell.flatBonus || 0) : 0)) : ""}
               {spell.damageType && spell.damageType !== "none" && <span className="ml-1 opacity-70 font-medium">({DAMAGE_TYPES[spell.damageType]})</span>}
             </button>
           )}
@@ -239,7 +293,7 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
         <div
           onClick={() => setIsExpanded(!isExpanded)}
           className={cn(
-            "px-3 pb-3 text-[13px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words",
+            "px-3 pb-3 text-[14px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors whitespace-pre-wrap break-words",
             !isExpanded && "line-clamp-2 overflow-hidden max-h-[3.2em]"
           )}
           title={!isExpanded ? "點擊展開完整內容" : "點擊收起內容"}
@@ -253,18 +307,17 @@ function SortableSpellCard({ spell, token, isReadOnly, profBonus, updateTokenArr
           onClick={(e) => {
             e.stopPropagation();
             playClickSound();
-            // Pass the entire object along with the toggled state
             updateTokenArrayItem(SPELLS_METADATA_ID, spell.id, { ...spell, isConcentrating: !spell.isConcentrating });
           }}
           className={cn(
             "absolute bottom-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 transition-all shadow-sm z-10 cursor-pointer border",
             spell.isConcentrating
-              ? "bg-emerald-600 text-white border-emerald-400 hover:bg-emerald-700 shadow-emerald-500/20"
+              ? "bg-emerald-700 text-white border-emerald-400 hover:bg-emerald-700 shadow-emerald-500/20"
               : "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-mirage-200 dark:border-mirage-700 hover:bg-mirage-200 dark:hover:bg-mirage-700 hover:-translate-y-0.5"
           )}
           title={spell.isConcentrating ? "停止專注" : "開始專注"}
         >
-          {spell.isConcentrating ? "專注中" : "需要專注"}
+          {spell.isConcentrating ? "正專注中" : "需要專注"}
         </button>
       )}
     </div>
@@ -284,11 +337,21 @@ export default function SpellsTab() {
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
   const [isManagingSlots, setIsManagingSlots] = useState<boolean>(false);
 
-  // 法術書狀態
+  // 法術書狀態與過濾器
   const [isSpellbookOpen, setIsSpellbookOpen] = useState(false);
-  const [spellbookFilter, setSpellbookFilter] = useState<string>("all");
+  const [spellbookFilter, setSpellbookFilter] = useState<string>("all"); // 環數過濾
+  
+  // 修改點：新增法術書狀態的圖示切換
+  // 狀態循環： "all" -> "prepared" -> "unprepared" -> "all"
+  const [spellbookStatusFilter, setSpellbookStatusFilter] = useState<"all" | "prepared" | "unprepared">("all");
+  const [spellbookViewMode, setSpellbookViewMode] = useState<"list" | "grid">("list");
   const [addingSpellbookLevel, setAddingSpellbookLevel] = useState<number | null>(null);
   const [editingSpellbookId, setEditingSpellbookId] = useState<string | null>(null);
+  const [confirmClearSpellbook, setConfirmClearSpellbook] = useState(false);
+
+  // 批次記憶狀態
+  const [isBulkPrepareMode, setIsBulkPrepareMode] = useState(false);
+  const [bulkSelectedSpells, setBulkSelectedSpells] = useState<Set<string>>(new Set());
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -333,9 +396,6 @@ export default function SpellsTab() {
     }
   };
 
-  // ==========================================
-  // 法術書邏輯處理
-  // ==========================================
   const handleSaveSpellbook = (spellData: CustomSpell) => {
     let updatedSpells = [...spellbook];
     const newId = spellData.id || Date.now().toString() + Math.random().toString(36).substring(2, 7);
@@ -367,6 +427,37 @@ export default function SpellsTab() {
     };
     const updatedSpells = [...token.spells, newActiveSpell];
     updateTokenData(SPELLS_METADATA_ID, updatedSpells);
+  };
+
+  const handleSaveBulkPrepare = () => {
+    playClickSound();
+    const currentSpells = [...token.spells];
+    const spellbookMap = new Map(spellbook.map(s => [s.name, s]));
+    const newSpells: CustomSpell[] = [];
+    
+    for (const spell of currentSpells) {
+      if (spellbookMap.has(spell.name) && !bulkSelectedSpells.has(spell.name)) {
+        continue; 
+      }
+      newSpells.push(spell);
+    }
+    
+    const currentSpellNames = new Set(currentSpells.map(s => s.name));
+    for (const spellName of Array.from(bulkSelectedSpells)) {
+      if (!currentSpellNames.has(spellName)) {
+        const sbSpell = spellbookMap.get(spellName);
+        if (sbSpell) {
+          newSpells.push({
+            ...sbSpell,
+            id: Date.now().toString() + Math.random().toString(36).substring(2, 7),
+            isConcentrating: false
+          });
+        }
+      }
+    }
+    
+    updateTokenData(SPELLS_METADATA_ID, newSpells);
+    setIsBulkPrepareMode(false);
   };
 
   const handleImportSpellbook = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -438,7 +529,7 @@ export default function SpellsTab() {
               <BookmarkIcon className="mr-1 size-3.5" /> 法術書
             </Button>
             <Button variant="outline" className="h-9 rounded-full text-xs font-bold border-dashed border-mirage-300 dark:border-mirage-700 bg-white/50 dark:bg-mirage-900/50 hover:bg-mirage-100" onClick={() => { playClickSound(); setAddingSpellLevel(prev => prev === -1 ? null : -1); }}>
-              <PlusIcon className="mr-1 size-3.5" /> 新增法術
+              <PlusIcon className="mr-0 size-3.5" /> 
             </Button>
           </div>
         )}
@@ -561,26 +652,60 @@ export default function SpellsTab() {
             </div>
 
             <div className="flex-none flex items-center justify-between px-4 py-3 border-b border-mirage-100 dark:border-mirage-800/50 bg-white/50 dark:bg-mirage-900/20">
-              <Select value={spellbookFilter} onValueChange={setSpellbookFilter}>
-                <SelectTrigger className="w-[120px] h-8 bg-white dark:bg-mirage-950 rounded-full font-bold text-xs shadow-sm border border-mirage-200 dark:border-mirage-800 outline-none"><SelectValue placeholder="所有環數" /></SelectTrigger>
-                <SelectContent position="popper" sideOffset={4} className="z-[9999] max-h-[250px] rounded-2xl">
-                  <SelectItem value="all" className="rounded-xl text-xs">所有環數</SelectItem>
-                  <SelectItem value="0" className="rounded-xl text-xs">戲法</SelectItem>
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(l => <SelectItem key={l} value={l.toString()} className="rounded-xl text-xs">{l} 環</SelectItem>)}
-                </SelectContent>
-              </Select>
-
               <div className="flex items-center gap-2">
-                <label className="flex items-center justify-center w-8 h-8 bg-mirage-100/50 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 rounded-full cursor-pointer transition-colors shadow-sm outline-none" title="匯入 JSON">
-                  <UploadIcon className="size-4" />
-                  <input type="file" accept=".json" className="hidden" onChange={handleImportSpellbook} />
-                </label>
-                <button onClick={handleExportSpellbook} className="flex items-center justify-center w-8 h-8 bg-mirage-100/50 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 rounded-full cursor-pointer transition-colors shadow-sm outline-none" title="匯出 JSON">
-                  <DownloadIcon className="size-4" />
+                <Select value={spellbookFilter} onValueChange={setSpellbookFilter}>
+                  <SelectTrigger className="w-[100px] h-8 bg-white dark:bg-mirage-950 rounded-full font-bold text-[12px] shadow-sm border border-mirage-200 dark:border-mirage-800 outline-none"><SelectValue placeholder="環數" /></SelectTrigger>
+                  <SelectContent position="popper" sideOffset={4} className="z-[9999] max-h-[250px] rounded-2xl">
+                    <SelectItem value="all" className="rounded-xl text-[12px] font-bold">所有環數</SelectItem>
+                    <SelectItem value="0" className="rounded-xl text-[12px] font-bold">戲法</SelectItem>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(l => <SelectItem key={l} value={l.toString()} className="rounded-xl text-[12px] font-bold">{l} 環</SelectItem>)}
+                  </SelectContent>
+                </Select>
+
+                {/* 修改點：改用圖示按鈕切換法術書狀態 */}
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    setSpellbookStatusFilter(prev => {
+                      if (prev === "all") return "prepared";
+                      if (prev === "prepared") return "unprepared";
+                      return "all";
+                    });
+                  }}
+                  className="flex items-center justify-center gap-1.5 px-3 h-8 bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 shadow-sm rounded-full cursor-pointer transition-colors outline-none shrink-0"
+                  title="過濾記憶狀態"
+                >
+                  {spellbookStatusFilter === "all" && <><BookmarkIcon className="size-3.5 text-mirage-400" /><span className="text-[12px] font-bold text-mirage-600 dark:text-mirage-300">所有狀態</span></>}
+                  {spellbookStatusFilter === "prepared" && <><BookmarkIcon className="size-3.5 text-[#bb99ff] fill-[#bb99ff]" /><span className="text-[12px] font-bold text-[#bb99ff]">已記憶</span></>}
+                  {spellbookStatusFilter === "unprepared" && <><BookmarkIcon className="size-3.5 text-mirage-300 dark:text-mirage-600" /><span className="text-[12px] font-bold text-mirage-400">未記憶</span></>}
                 </button>
-                <button onClick={() => { playClickSound(); setAddingSpellbookLevel(0); }} className="flex items-center justify-center gap-1.5 px-3 h-8 bg-[#bb99ff]/20 hover:bg-[#bb99ff]/40 text-[#bb99ff] font-bold text-xs rounded-full cursor-pointer transition-colors shadow-sm outline-none ml-1">
-                  <PlusIcon className="size-3.5" /> 新增法術
-                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center bg-mirage-200/50 dark:bg-mirage-800/50 rounded-full p-1 gap-1 mr-1 shrink-0">
+                  <button tabIndex={-1} onClick={() => { playClickSound(); setSpellbookViewMode("list"); }} className={cn("p-1 rounded-full transition-colors outline-none", spellbookViewMode === "list" ? "bg-white dark:bg-mirage-700 shadow-sm text-mirage-900 dark:text-white" : "text-mirage-500 hover:text-mirage-800 dark:text-mirage-400 dark:hover:text-white")} title="清單檢視">
+                    <ListBulletIcon className="size-3.5" />
+                  </button>
+                  <button tabIndex={-1} onClick={() => { playClickSound(); setSpellbookViewMode("grid"); }} className={cn("p-1 rounded-full transition-colors outline-none", spellbookViewMode === "grid" ? "bg-white dark:bg-mirage-700 shadow-sm text-mirage-900 dark:text-white" : "text-mirage-500 hover:text-mirage-800 dark:text-mirage-400 dark:hover:text-white")} title="網格檢視">
+                    <GridIcon className="size-3.5" />
+                  </button>
+                </div>
+
+                {isBulkPrepareMode ? (
+                  <Button className="h-8 rounded-full px-4 text-xs font-bold border-none transition-opacity hover:opacity-80" style={{ backgroundColor: "#bb99ff", color: "#0f172a" }} onClick={handleSaveBulkPrepare}>
+                    <CheckIcon className="mr-1 size-3.5" /> 儲存
+                  </Button>
+                ) : (
+                  <>
+                    <button onClick={() => { playClickSound(); setIsBulkPrepareMode(true); setBulkSelectedSpells(new Set(token.spells.map((s:any) => s.name))); }} className="flex items-center justify-center gap-1.5 px-3 h-8 bg-[#bb99ff]/20 hover:bg-[#bb99ff]/40 text-[#bb99ff] font-bold text-[12px] rounded-full cursor-pointer transition-colors shadow-sm outline-none">
+                      <BookmarkIcon className="size-3.5" />
+                    </button>
+                    {/* 將新增法術按鈕加回這裡 */}
+                    <button onClick={() => { playClickSound(); setAddingSpellbookLevel(0); }} className="flex items-center justify-center gap-1.5 px-3 h-8 bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-600 dark:text-emerald-400 font-bold text-[12px] rounded-full cursor-pointer transition-colors shadow-sm outline-none shrink-0">
+                      <PlusIcon className="size-3.5" /> 新增
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -591,24 +716,109 @@ export default function SpellsTab() {
                 <div className="flex flex-col gap-5">
                   {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(lvl => {
                     if (spellbookFilter !== "all" && spellbookFilter !== lvl.toString()) return null;
-                    const lvlSpells = spellbook.filter(s => s.level === lvl);
+                    
+                    const preparedSpellNames = new Set(token.spells.map((s: any) => s.name));
+                    let lvlSpells = spellbook.filter(s => s.level === lvl);
+
+                    if (spellbookStatusFilter === "prepared") {
+                      lvlSpells = lvlSpells.filter(s => preparedSpellNames.has(s.name));
+                    } else if (spellbookStatusFilter === "unprepared") {
+                      lvlSpells = lvlSpells.filter(s => !preparedSpellNames.has(s.name));
+                    }
+
                     if (lvlSpells.length === 0) return null;
+
+                    const totalLvlCount = spellbook.filter(s => s.level === lvl).length;
+                    const lvlPreparedCount = spellbook.filter(s => s.level === lvl && preparedSpellNames.has(s.name)).length;
+
                     return (
                       <div key={`sb-lvl-${lvl}`} className="flex flex-col gap-2">
                         <div className="flex items-center gap-3 mb-1 pl-1">
                           <div className={cn("w-1.5 h-4 rounded-full transition-colors", statTheme.bg)}></div>
-                          <h4 className="text-sm font-black text-mirage-900 dark:text-mirage-50">{lvl === 0 ? "戲法" : `${lvl} 環`}</h4>
-                          <span className="text-[10px] font-bold text-mirage-400 bg-mirage-200/50 dark:bg-mirage-800/50 px-1.5 rounded-full">{lvlSpells.length}</span>
+                          <h4 className="text-[15px] font-black text-mirage-900 dark:text-mirage-50">{lvl === 0 ? "戲法" : `${lvl} 環`}</h4>
+                          <span className="text-[11px] font-bold text-mirage-500 bg-mirage-200/50 dark:bg-mirage-800/50 px-2 py-0.5 rounded-full">
+                            共 {totalLvlCount} 首 / 已記憶 {lvlPreparedCount} 首
+                          </span>
                         </div>
-                        {lvlSpells.map(spell => (
-                          <SpellbookCard key={spell.id} spell={spell} onEdit={setEditingSpellbookId} onDelete={handleDeleteSpellbookItem} onPrepare={handlePrepareSpell} statTheme={statTheme} />
-                        ))}
+                        <div className={cn(spellbookViewMode === "grid" ? "grid grid-cols-2 gap-3" : "flex flex-col gap-2")}>
+                          {lvlSpells.map(spell => {
+                            const isPrepared = preparedSpellNames.has(spell.name);
+                            const isSelected = bulkSelectedSpells.has(spell.name);
+                            
+                            return (
+                              <SpellbookCard 
+                                key={spell.id} 
+                                spell={spell} 
+                                isPrepared={isPrepared}
+                                isBulkMode={isBulkPrepareMode}
+                                isSelected={isSelected}
+                                viewMode={spellbookViewMode}
+                                onToggleSelect={(spellName: string) => {
+                                  playClickSound();
+                                  setBulkSelectedSpells(prev => {
+                                    const next = new Set(prev);
+                                    if (next.has(spellName)) next.delete(spellName);
+                                    else next.add(spellName);
+                                    return next;
+                                  });
+                                }}
+                                onEdit={setEditingSpellbookId} 
+                                onDelete={handleDeleteSpellbookItem} 
+                                onPrepare={handlePrepareSpell} 
+                                onUnprepare={(spellName: string) => {
+                                  const newSpells = token.spells.filter((s: any) => s.name !== spellName);
+                                  updateTokenData(SPELLS_METADATA_ID, newSpells);
+                                }}
+                                statTheme={statTheme} 
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
                     )
                   })}
                 </div>
               )}
             </div>
+
+            {/* 修改點：在底部新增法術書專屬的匯出入與清空按鈕區塊，避免上方過於擁擠 */}
+            {isBulkPrepareMode ? (
+              <div className="flex-none bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md px-4 py-3 border-t border-mirage-200 dark:border-mirage-800 flex items-center justify-between">
+                <span className="text-sm font-bold text-mirage-500">批次記憶模式</span>
+                <Button variant="ghost" className="h-8 rounded-full px-3 text-xs font-bold text-mirage-500 hover:text-mirage-900" onClick={() => { playClickSound(); setIsBulkPrepareMode(false); }}>取消編輯</Button>
+              </div>
+            ) : (
+              <div className="flex-none bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md px-4 py-3 border-t border-mirage-200 dark:border-mirage-800 flex items-center justify-between">
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    if (confirmClearSpellbook) {
+                      updateTokenData("spellbook", []);
+                      setConfirmClearSpellbook(false);
+                    } else {
+                      setConfirmClearSpellbook(true);
+                      setTimeout(() => setConfirmClearSpellbook(false), 3000);
+                    }
+                  }}
+                  className={cn("flex items-center justify-center px-3 h-8 rounded-full cursor-pointer transition-colors shadow-sm outline-none border", confirmClearSpellbook ? "bg-red-100 border-red-300 text-red-600 dark:bg-red-900 dark:border-red-700 dark:text-red-300" : "bg-mirage-100/50 border-mirage-200 dark:bg-mirage-900/50 dark:border-mirage-800 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300")}
+                  title={confirmClearSpellbook ? "再按一次清空整本法術書！" : "清空法術書"}
+                >
+                  {confirmClearSpellbook ? <><Cross2Icon className="size-4 mr-1" /><span className="text-[11px] font-bold">確認清空</span></> : <><TrashIcon className="size-4 mr-1" /><span className="text-[11px] font-bold">清空</span></>}
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center justify-center gap-1.5 px-3 h-8 bg-mirage-100/50 border border-mirage-200 dark:border-mirage-800 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 rounded-full cursor-pointer transition-colors shadow-sm outline-none" title="匯入 JSON">
+                    <UploadIcon className="size-3.5" />
+                    <span className="text-[11px] font-bold">匯入</span>
+                    <input type="file" accept=".json" className="hidden" onChange={handleImportSpellbook} />
+                  </label>
+                  <button onClick={handleExportSpellbook} className="flex items-center justify-center gap-1.5 px-3 h-8 bg-mirage-100/50 border border-mirage-200 dark:border-mirage-800 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 rounded-full cursor-pointer transition-colors shadow-sm outline-none" title="匯出 JSON">
+                    <DownloadIcon className="size-3.5" />
+                    <span className="text-[11px] font-bold">匯出</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

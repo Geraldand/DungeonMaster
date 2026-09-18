@@ -12,7 +12,7 @@ import {
 import { getAbilityModifier, getProficiencyBonus, formatModifier } from "@/dndCalculations";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { LockClosedIcon, EyeOpenIcon, EyeClosedIcon, Pencil1Icon, ChevronLeftIcon, ChevronRightIcon, GridIcon, ListBulletIcon, TextIcon } from "@radix-ui/react-icons";
+import { LockClosedIcon, EyeOpenIcon, EyeClosedIcon, Pencil1Icon, ChevronLeftIcon, ChevronRightIcon, GridIcon, ListBulletIcon, TextIcon, Cross2Icon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 // ▼ 從 SheetComponents 匯入 HeaderNumericInput ▼
 import { playClickSound, HeaderNumericInput } from "./SheetComponents";
@@ -63,15 +63,18 @@ const getHealthStatus = (health: number, maxHealth: number) => {
 
 export default function CharacterSheetApp({ 
   tokenId, role = "GM", onClose, onNext, onPrev,
-  sheetTab, setSheetTab, viewMode, setViewMode 
+  sheetTab, setSheetTab, viewMode, setViewMode
 }: { 
-  tokenId: string; role?: "GM" | "PLAYER"; onClose?: () => void; onNext?: () => void; onPrev?: () => void; 
+  tokenId: string; role?: "GM" | "PLAYER"; onClose?: () => void; onNext?: () => void; onPrev?: () => void;
   sheetTab: string; setSheetTab: (tab: string) => void;
   viewMode: "list" | "grid"; setViewMode: React.Dispatch<React.SetStateAction<"list" | "grid">>;
 }) {
   const [token, setToken] = useState<Token | null>(null);
   const [name, setName] = useState("");
   const [compendium, setCompendium] = useState<Compendium>({ actions: {}, spells: {} });
+  
+  // Add state for image preview modal
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const compendiumRef = useRef<Compendium>({ actions: {}, spells: {} });
   useEffect(() => {
     compendiumRef.current = compendium;
@@ -435,7 +438,11 @@ export default function CharacterSheetApp({
           <div className="flex justify-between items-center mb-3">
             <div className="flex items-center gap-3">
               {imageUrl ? (
-                <img src={imageUrl} className="w-11 h-11 rounded-full object-cover border-2 border-mirage-100 dark:border-mirage-800 shadow-sm shrink-0" />
+                <img 
+                  src={imageUrl} 
+                  onClick={() => { playClickSound(); setIsPreviewOpen(true); }}
+                  className="w-11 h-11 rounded-full object-cover border-2 border-mirage-100 dark:border-mirage-800 shadow-sm shrink-0 cursor-pointer hover:opacity-80 transition-opacity" 
+                />
               ) : (
                 <div className="w-11 h-11 rounded-full bg-mirage-100 dark:bg-mirage-800 flex items-center justify-center shadow-sm shrink-0" />
               )}
@@ -453,7 +460,7 @@ export default function CharacterSheetApp({
             <div className="flex items-center gap-1.5 shrink-0 ml-2">
               <Button
                 variant="outline"
-                onClick={() => { playClickSound(); rollDice("1d20", getAbilityModifier(token.abilities.dex), "先攻 (Initiative)"); }}
+                onClick={() => { playClickSound(); rollDice("1d20", getAbilityModifier(token.abilities.dex), "先攻 (Initiative)", tokenId); }}
                 className="h-7 rounded-full px-2.5 font-bold text-xs shadow-sm bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-mirage-700 dark:text-mirage-300 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors flex items-center gap-1"
               >
                 <span>先攻</span>
@@ -589,7 +596,31 @@ export default function CharacterSheetApp({
             <TabsContent value="info" className="m-0"><InfoTab /></TabsContent>
           </Tabs>
         )}
-      </div>
-    </TokenProvider>
+        {isPreviewOpen && imageUrl && (
+        <div 
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+          onClick={() => { playClickSound(); setIsPreviewOpen(false); }}
+        >
+          <div className="relative max-w-full max-h-full flex items-center justify-center">
+            <img 
+              src={imageUrl} 
+              className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg shadow-2xl animate-in zoom-in-95" 
+              alt={name}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <Button 
+              variant="ghost" 
+              size="icon" 
+              className="absolute top-2 right-2 h-8 w-8 rounded-full bg-mirage-900/50 hover:bg-mirage-900/80 text-white"
+              onClick={(e) => { e.stopPropagation(); playClickSound(); setIsPreviewOpen(false); }}
+            >
+              <Cross2Icon className="size-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+    </div>
+  </TokenProvider>
   );
 }

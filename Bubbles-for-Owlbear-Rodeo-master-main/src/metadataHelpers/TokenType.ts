@@ -9,6 +9,7 @@ export interface CustomAction {
   name: string;
   type: ActionType;
   tag: string;
+  isFavorite?: boolean;
   isWeapon?: boolean;
   hasHit?: boolean;
   hasDamage?: boolean;
