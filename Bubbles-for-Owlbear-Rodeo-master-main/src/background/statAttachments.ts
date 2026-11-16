@@ -148,8 +148,14 @@ async function startCallbacks() {
             if (data.type === "PURCHASE_RESPONSE") {
               const totalCost = data.cost * data.quantity;
               const costInCP = Math.round(totalCost * 100);
-              let totalTokenCP = (newCurrency.cp || 0) + (newCurrency.sp || 0) * 10 + (newCurrency.ep || 0) * 50 + (newCurrency.gp || 0) * 100 + (newCurrency.pp || 0) * 1000;
-              totalTokenCP -= costInCP;
+              let totalTokenCP = Math.round(
+                (newCurrency.cp || 0) +
+                (newCurrency.sp || 0) * 10 +
+                (newCurrency.ep || 0) * 50 +
+                (newCurrency.gp || 0) * 100 +
+                (newCurrency.pp || 0) * 1000
+              );
+              totalTokenCP = Math.max(0, totalTokenCP - costInCP);
               
               newCurrency.cp = totalTokenCP % 10;
               const rem1 = Math.floor(totalTokenCP / 10);
@@ -160,28 +166,43 @@ async function startCallbacks() {
               newCurrency.pp = 0;
             }
 
-            const existingIdx = newInventory.findIndex(i => i.name === data.item.name);
-            if (existingIdx !== -1) {
-              newInventory[existingIdx] = { 
-                ...newInventory[existingIdx], 
-                quantity: newInventory[existingIdx].quantity + data.quantity,
-                addedAt: Date.now() // 新增此行紀錄時間
-              };
-              item.metadata[`${invKey}_${newInventory[existingIdx].id}`] = newInventory[existingIdx];
-            } else {
-              const newItem = {
-                ...data.item,
-                id: Date.now().toString(36) + Math.random().toString(36).substring(2),
-                quantity: data.quantity,
-                addedAt: Date.now() // 新增此行紀錄時間
-              };
-              newInventory.push(newItem);
-              item.metadata[`${invKey}_${newItem.id}`] = newItem;
+            // Only add physical items to inventory; service items only deduct currency
+            if (data.item) {
+              const incomingCost = data.type === "PURCHASE_RESPONSE" ? data.cost : data.item.cost;
+              const existingIdx = newInventory.findIndex(
+                i => i.name === data.item.name && Number(i.cost || 0) === Number(incomingCost || 0)
+              );
+              if (existingIdx !== -1) {
+                newInventory[existingIdx] = { 
+                  ...newInventory[existingIdx],
+                  cost: incomingCost,
+                  imageUrl: data.item.imageUrl || newInventory[existingIdx].imageUrl,
+                  imageCrop: data.item.imageCrop || newInventory[existingIdx].imageCrop,
+                  quantity: newInventory[existingIdx].quantity + data.quantity,
+                  addedAt: Date.now()
+                };
+                item.metadata[`${invKey}_${newInventory[existingIdx].id}`] = newInventory[existingIdx];
+              } else {
+                const newItem = {
+                  ...data.item,
+                  cost: incomingCost,
+                  id: Date.now().toString(36) + Math.random().toString(36).substring(2),
+                  quantity: data.quantity,
+                  addedAt: Date.now()
+                };
+                newInventory.push(newItem);
+                item.metadata[`${invKey}_${newItem.id}`] = newItem;
+              }
             }
-
           } else if (data.type === "SELL_RESPONSE") {
             const revenueInCP = Math.round(data.revenue * data.quantity * 100);
-            let totalTokenCP = (newCurrency.cp || 0) + (newCurrency.sp || 0) * 10 + (newCurrency.ep || 0) * 50 + (newCurrency.gp || 0) * 100 + (newCurrency.pp || 0) * 1000;
+            let totalTokenCP = Math.round(
+              (newCurrency.cp || 0) +
+              (newCurrency.sp || 0) * 10 +
+              (newCurrency.ep || 0) * 50 +
+              (newCurrency.gp || 0) * 100 +
+              (newCurrency.pp || 0) * 1000
+            );
             totalTokenCP += revenueInCP;
 
             newCurrency.cp = totalTokenCP % 10;
@@ -195,7 +216,7 @@ async function startCallbacks() {
             if (existingIdx !== -1) {
               newInventory[existingIdx].quantity -= data.quantity;
               if (newInventory[existingIdx].quantity <= 0) {
-                item.metadata[`${invKey}_${data.itemId}`] = undefined;
+                delete item.metadata[`${invKey}_${data.itemId}`];
                 newInventory.splice(existingIdx, 1);
               } else {
                 item.metadata[`${invKey}_${data.itemId}`] = newInventory[existingIdx];

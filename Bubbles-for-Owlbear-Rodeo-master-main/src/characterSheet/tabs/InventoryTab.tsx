@@ -41,7 +41,11 @@ const RARITY_LABELS: Record<string, string> = {
 
 // 獨立的販賣音效設定
 function playSellSound() {
-  try { const audio = new Audio('/sell_item.mp3'); audio.volume = 0.3; audio.play().catch(() => { }); } catch (e) { }
+  try {
+    const audio = new Audio("/coin drop.mp3");
+    audio.volume = 0.35;
+    audio.play().catch(() => {});
+  } catch (e) {}
 }
 
 const CoinsIcon = ({ className }: { className?: string }) => (
@@ -363,10 +367,13 @@ export default function InventoryTab() {
 
     const shop = shops.find((s: any) => s.id === sellTargetShopId);
     if (!shop) {
-        setSellError("找不到該商店");
+        setSellError("找不到目標商店");
         setIsProcessingSell(false);
         return;
     }
+
+    const effectiveMultiplier = Math.min(1, shop.priceMultiplier || 1);
+    const unitSellPrice = Number(((itemToSell.cost || 0) * effectiveMultiplier).toFixed(2));
 
     OBR.broadcast.sendMessage(SHOP_EVENT_CHANNEL, {
         type: "SELL_REQUEST",
@@ -374,12 +381,11 @@ export default function InventoryTab() {
         shopId: shop.id,
         item: itemToSell,
         quantity: sellQty,
-        price: itemToSell.cost || 0, // 修改點：使用物品原始價值，不受商店倍率影響
+        price: unitSellPrice,
         targetTokenId: token.item.id
     }, { destination: "ALL" });
 
     playSellSound();
-
     setSellingItem(null);
     setIsProcessingSell(false);
   };
@@ -726,8 +732,14 @@ export default function InventoryTab() {
                 <div className="flex items-center gap-1.5 bg-mirage-100/50 dark:bg-mirage-800/80 px-3 py-1.5 rounded-full border border-mirage-200 dark:border-mirage-700 shadow-sm min-w-[90px] justify-center">
                   <span className="text-[10px] font-bold text-mirage-500">預計獲得</span>
                   <span className="text-xs font-black text-amber-500">
-                    {/* 修改點 4：販售價格不受調價影響 */}
-                    {selectedShop && itemToSell ? ((itemToSell.cost || 0) * sellQty).toFixed(2) : "0.00"} GP
+                    {selectedShop && itemToSell
+                      ? (
+                          Number(
+                            ((itemToSell.cost || 0) * Math.min(1, selectedShop.priceMultiplier || 1)).toFixed(2)
+                          ) * sellQty
+                        ).toFixed(2)
+                      : "0.00"}{" "}
+                    GP
                   </span>
                 </div>
               </div>

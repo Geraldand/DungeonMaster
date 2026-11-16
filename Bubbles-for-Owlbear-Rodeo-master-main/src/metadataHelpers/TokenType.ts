@@ -63,6 +63,8 @@ export interface CustomSpell {
 export interface InventoryItem {
   id: string;
   name: string;
+  imageUrl?: string;
+  imageCrop?: { x: number; y: number; scale: number };
   quantity: number;
   weight: number;
   cost?: number;
