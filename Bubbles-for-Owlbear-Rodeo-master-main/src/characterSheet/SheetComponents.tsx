@@ -9,8 +9,115 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { rollDice } from "./diceLink";
 import { getAbilityModifier, formatModifier } from "@/dndCalculations";
-import { ALL_ACTION_TYPES, DAMAGE_TYPES } from "@/constants/dndSettings";
+import { ALL_ACTION_TYPES, DAMAGE_TYPES, COMBAT_MASTERIES, ABILITY_NAMES, CONDITIONS_2024, WEAPON_CATEGORIES } from "@/constants/dndSettings";
+import { CroppedImage, LightboxOverlay } from "./ImageCropper";
+import { CustomAction, PassiveBonusRule, FormSwitchConfig } from "@/metadataHelpers/TokenType";
 
+export const HitBadgeIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="9" />
+    <line x1="12" y1="2" x2="12" y2="6" />
+    <line x1="12" y1="18" x2="12" y2="22" />
+    <line x1="2" y1="12" x2="6" y2="12" />
+    <line x1="18" y1="12" x2="22" y2="12" />
+  </svg>
+);
+
+export const DamageBadgeIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+  </svg>
+);
+
+export const HealBadgeIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
+  </svg>
+);
+
+export const ShieldBadgeIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+  </svg>
+);
+export const EyeVisionIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+export const SpeedBootIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+  </svg>
+);
+
+export const ResistShieldIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);
+
+export const VulnerableCrackIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="m12 7-2 5 4 2-2 5" />
+  </svg>
+);
+
+export const CardPreviewIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <line x1="7" y1="9" x2="17" y2="9" />
+    <line x1="7" y1="14" x2="13" y2="14" />
+  </svg>
+);
+
+export const ModalPreviewIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="3" width="16" height="18" rx="3" />
+    <rect x="7" y="6" width="10" height="5" rx="1" />
+    <line x1="7" y1="15" x2="17" y2="15" />
+    <line x1="7" y1="18" x2="14" y2="18" />
+  </svg>
+);
+
+export const MorphIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+  </svg>
+);
+
+// Normalize single legacy formConfig into an array of forms
+export function getActionForms(act: Partial<CustomAction>): FormSwitchConfig[] {
+  if (Array.isArray(act.formConfigs) && act.formConfigs.length > 0) {
+    return act.formConfigs;
+  }
+  if (act.formConfig) {
+    return [
+      {
+        id: act.formConfig.id || "default-form",
+        formName: act.formConfig.formName || act.name || "預設型態",
+        ...act.formConfig
+      }
+    ];
+  }
+  return [];
+}
+
+export function getActiveFormConfig(act: Partial<CustomAction>): FormSwitchConfig | null {
+  if (!act.hasFormSwitch || !act.isFormActive) return null;
+  const forms = getActionForms(act);
+  if (forms.length === 0) return null;
+  if (act.activeFormId) {
+    const matched = forms.find(f => f.id === act.activeFormId);
+    if (matched) return matched;
+  }
+  return forms[0];
+}
 export function playClickSound() {
   try { const audio = new Audio('/click.mp3'); audio.volume = 0.15; audio.play().catch(() => { }); } catch (e) { }
 }
@@ -246,158 +353,933 @@ export function SmoothSlider({ t, isReadOnly, updateTokenArrayItem }: any) {
   );
 }
 
-const getTypeBadge = (type: string) => {
+// Export badge style helper so workshop preview matches sidebar cards
+export const getTypeBadge = (type: string) => {
   if (type === "bonus_action") return "bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300";
   if (type === "reaction") return "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300";
   if (["feature", "record", "free_action", "note"].includes(type)) return "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300";
   return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300";
 };
 
-export const SortableActionItem = React.memo(function SortableActionItem({ act, onEdit, onDelete, onUpdate,  profBonus, tokenAbilities, isReadOnly, viewMode }: any) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: act.id });
-  const [isExpanded, setIsExpanded] = useState(false);
-  // Add state for double confirmation
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.5 : 1 };
-  const isGrid = viewMode === "grid";
+// Highlight key combat mastery rule terms for readability
+export function renderHighlightedMasteryText(text: string): React.ReactNode {
+  if (!text) return null;
+  const regex = /(優勢|劣勢|體質豁免|倒地狀態|10\s*呎|5\s*呎|每回合限一次|主要攻擊動作|附贈動作|力量調整值|屬性調整值)/g;
+  const parts = text.split(regex);
+  return parts.map((part, idx) => {
+    if (part === "優勢") {
+      return <span key={idx} className="text-emerald-400 font-black">{part}</span>;
+    }
+    if (part === "劣勢") {
+      return <span key={idx} className="text-rose-400 font-black">{part}</span>;
+    }
+    if (part === "體質豁免") {
+      return <span key={idx} className="text-[#bb99ff] font-black">{part}</span>;
+    }
+    if (["倒地狀態", "10 呎", "5 呎", "10呎", "5呎"].includes(part)) {
+      return <span key={idx} className="text-sky-300 font-black">{part}</span>;
+    }
+    if (["每回合限一次", "主要攻擊動作", "附贈動作", "力量調整值", "屬性調整值"].includes(part)) {
+      return <span key={idx} className="text-amber-300 font-bold">{part}</span>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
+export interface PassiveBonusSummary {
+  melee_hit: number;
+  ranged_hit: number;
+  melee_damage: number;
+  ranged_damage: number;
+  ac: number;
+  initiative: number;
+  darkvision: number;
+  all_saves: number;
+  saves: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
+  all_skills: number;
+  skills: Record<string, number>;
+  activeFormNames: string[];
+  activeResistances: string[];
+  activeVulnerabilities: string[];
+}
+
+export function computeActivePassiveBonuses(actions: CustomAction[] = []): PassiveBonusSummary {
+  const totals: PassiveBonusSummary = {
+    melee_hit: 0,
+    ranged_hit: 0,
+    melee_damage: 0,
+    ranged_damage: 0,
+    ac: 0,
+    initiative: 0,
+    darkvision: 0,
+    all_saves: 0,
+    saves: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
+    all_skills: 0,
+    skills: {},
+    activeFormNames: [],
+    activeResistances: [],
+    activeVulnerabilities: []
+  };
+
+  actions.forEach(act => {
+    const isActive = act.hasFormSwitch ? Boolean(act.isFormActive) : act.isPassiveActive !== false;
+    if (!isActive) return;
+
+    const activeForm = getActiveFormConfig(act);
+    if (activeForm) {
+      totals.activeFormNames.push(activeForm.formName || act.name);
+      if (activeForm.darkvision && activeForm.darkvision > totals.darkvision) {
+        totals.darkvision = activeForm.darkvision;
+      }
+      (activeForm.resistances || []).forEach(r => {
+        if (!totals.activeResistances.includes(r)) totals.activeResistances.push(r);
+      });
+      (activeForm.vulnerabilities || []).forEach(v => {
+        if (!totals.activeVulnerabilities.includes(v)) totals.activeVulnerabilities.push(v);
+      });
+    }
+
+    if (!Array.isArray(act.passiveBonuses)) return;
+    act.passiveBonuses.forEach((rule: PassiveBonusRule) => {
+      const val = Number(rule.value) || 0;
+      switch (rule.target) {
+        case "all_hit":
+          totals.melee_hit += val;
+          totals.ranged_hit += val;
+          break;
+        case "all_damage":
+          totals.melee_damage += val;
+          totals.ranged_damage += val;
+          break;
+        case "melee_hit":
+          totals.melee_hit += val;
+          break;
+        case "ranged_hit":
+          totals.ranged_hit += val;
+          break;
+        case "melee_damage":
+          totals.melee_damage += val;
+          break;
+        case "ranged_damage":
+          totals.ranged_damage += val;
+          break;
+        case "ac":
+          totals.ac += val;
+          break;
+        case "initiative":
+          totals.initiative += val;
+          break;
+        case "darkvision":
+          if (val > totals.darkvision) totals.darkvision = val;
+          break;
+        case "all_saves":
+          totals.all_saves += val;
+          break;
+        case "str_save":
+          totals.saves.str += val;
+          break;
+        case "dex_save":
+          totals.saves.dex += val;
+          break;
+        case "con_save":
+          totals.saves.con += val;
+          break;
+        case "int_save":
+          totals.saves.int += val;
+          break;
+        case "wis_save":
+          totals.saves.wis += val;
+          break;
+        case "cha_save":
+          totals.saves.cha += val;
+          break;
+        case "all_skills":
+          totals.all_skills += val;
+          break;
+        case "skill":
+          if (rule.skillKey) {
+            totals.skills[rule.skillKey] = (totals.skills[rule.skillKey] || 0) + val;
+          }
+          break;
+      }
+    });
+  });
+
+  return totals;
+}
+
+export async function openActionWorkshopModal(
+  tokenId: string,
+  options: { actionId?: string; defaultTag?: string; mode?: "manage" | "library" } = {}
+) {
+  playClickSound();
+  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const modalUrl = new URL(window.location.href);
+  modalUrl.search = "";
+  modalUrl.searchParams.set("workshopTokenId", tokenId);
+  if (options.actionId) modalUrl.searchParams.set("actionId", options.actionId);
+  if (options.defaultTag) modalUrl.searchParams.set("defaultTag", options.defaultTag);
+  if (options.mode) modalUrl.searchParams.set("mode", options.mode);
+
+  await OBR.modal.open({
+    id: "com.yourname.character-sheet-extension/action-workshop",
+    url: `${modalUrl.pathname}${modalUrl.search}`,
+    width: Math.min(1120, Math.max(760, Math.floor(vw * 0.92))),
+    height: Math.min(720, Math.max(500, Math.floor(vh * 0.88))),
+    fullScreen: false
+  });
+}
+// Shared detail modal body reused by both sidebar modal and workshop modal preview
+export function ActionDetailContent({
+  act,
+  profBonus,
+  tokenAbilities,
+  passiveTotals,
+  onClose,
+  onOpenLightbox,
+  onTriggerTargetEffect,
+  isPreview = false
+}: {
+  act: CustomAction;
+  profBonus: number;
+  tokenAbilities: any;
+  passiveTotals?: PassiveBonusSummary;
+  onClose?: () => void;
+  onOpenLightbox?: () => void;
+  onTriggerTargetEffect?: (act: CustomAction, dmgFlat: number) => void;
+  isPreview?: boolean;
+}) {
   const showHit = act.hasHit ?? act.isWeapon;
   const showDamage = act.hasDamage ?? act.isWeapon;
+  const isRanged =
+    act.attackType === "ranged" ||
+    act.weaponCategory === "simple_ranged" ||
+    act.weaponCategory === "martial_ranged";
 
-  let toHitLabel = ""; let damageLabel = "";
-  if (showHit || showDamage) {
-    let mod = 0;
-    if (act.weaponStat && act.weaponStat !== "none" && act.weaponStat !== "finesse") {
-      mod = getAbilityModifier(tokenAbilities[act.weaponStat] || 10);
-    } else if (act.weaponStat === "finesse") {
-      mod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
-    }
-    
-    const isBothOrHit = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "hit";
-    const isBothOrDmg = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "damage";
+  let mod = 0;
+  if (act.weaponStat && act.weaponStat !== "none" && act.weaponStat !== "finesse") {
+    mod = getAbilityModifier(tokenAbilities?.[act.weaponStat] || 10);
+  } else if (act.weaponStat === "finesse") {
+    mod = Math.max(
+      getAbilityModifier(tokenAbilities?.str || 10),
+      getAbilityModifier(tokenAbilities?.dex || 10)
+    );
+  }
 
-    toHitLabel = formatModifier((act.weaponStat === "none" ? 0 : mod) + (act.isProficient ? profBonus : 0) + (isBothOrHit ? (act.flatBonus || 0) : 0));
-    
-    const addModToDmg = act.addModToDamage !== false;
-    const dmgFlat = (act.weaponStat === "none" || !addModToDmg ? 0 : mod) + (isBothOrDmg ? (act.flatBonus || 0) : 0);
-    damageLabel = `${act.damageDice || ""}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
+  const passiveHitBonus = passiveTotals
+    ? isRanged
+      ? passiveTotals.ranged_hit
+      : passiveTotals.melee_hit
+    : 0;
+  const passiveDmgBonus = passiveTotals
+    ? isRanged
+      ? passiveTotals.ranged_damage
+      : passiveTotals.melee_damage
+    : 0;
+
+  const isBothOrHit = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "hit";
+  const isBothOrDmg = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "damage";
+
+  const totalHit =
+    (act.weaponStat === "none" ? 0 : mod) +
+    (act.isProficient ? profBonus : 0) +
+    (isBothOrHit ? Number(act.flatBonus || 0) : 0) +
+    passiveHitBonus;
+  const dmgFlat =
+    (act.weaponStat === "none" || act.addModToDamage === false ? 0 : mod) +
+    (isBothOrDmg ? Number(act.flatBonus || 0) : 0) +
+    (act.targetEffect === "heal" || act.targetEffect === "temp_hp" ? 0 : passiveDmgBonus);
+  const damageLabel = `${act.damageDice || "1d6"}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
+
+  const masteryInfo = act.weaponMastery ? COMBAT_MASTERIES[act.weaponMastery] : null;
+  const toppleDc = 8 + mod + profBonus;
+  const weaponCatInfo =
+    act.weaponCategory && act.weaponCategory !== "none"
+      ? WEAPON_CATEGORIES[act.weaponCategory]
+      : null;
+
+  let computedSaveDc = 0;
+  if (act.hasSaveDc) {
+    computedSaveDc =
+      act.saveDcMode === "fixed"
+        ? Number(act.saveDcFixed) || 12
+        : 8 + profBonus + getAbilityModifier(tokenAbilities?.[act.saveDcAbility || "str"] || 10);
   }
 
   return (
-    <div ref={setNodeRef} style={style} className={cn("relative bg-white dark:bg-mirage-900/40 border border-mirage-200/60 dark:border-mirage-800/50 rounded-2xl shadow-sm transition-shadow hover:shadow-md flex flex-col overflow-hidden", !isReadOnly && "touch-none", isGrid ? "h-full" : "")}>
-      <div className={cn("flex items-center gap-2 px-3 py-2.5 relative group/header min-h-[40px]", !isReadOnly && !isGrid && "pl-8", !isReadOnly && isGrid && "pl-8")}>
-        {!isReadOnly && <div className="absolute left-1.5 top-2.5 cursor-grab text-mirage-400 hover:text-primary p-1 outline-none" {...attributes} {...listeners}><DragHandleDots2Icon className="size-4" /></div>}
+    <div className="w-full flex flex-col rounded-2xl bg-[#2d3143] text-[#f3f4f6] border border-white/15 shadow-2xl overflow-hidden">
+      {act.imageUrl && (
+        <CroppedImage
+          src={act.imageUrl}
+          alt={act.name}
+          crop={act.imageCrop}
+          title={isPreview ? undefined : "點擊檢視完整圖片"}
+          onClick={
+            !isPreview && onOpenLightbox
+              ? () => {
+                  playClickSound();
+                  onOpenLightbox();
+                }
+              : undefined
+          }
+          containerClassName="w-full h-36 bg-[#1e2235] border-b border-white/10 shrink-0"
+        />
+      )}
 
-        {/* 1. 恢復單純的名稱顯示 */}
-        <div className="flex-1 min-w-0">
-          <span className="font-bold text-[18px] text-mirage-900 dark:text-mirage-50 truncate block w-full">{act.name}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 group-hover/header:opacity-0 transition-opacity">
-          {act.type !== "note" && (
-            <span className={cn("text-[12px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(act.type))}>
-              {ALL_ACTION_TYPES[act.type] || act.type}
-            </span>
+      <div className="p-4 sm:p-5 overflow-y-auto editor-scrollbar flex-1">
+        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5 mb-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-gray-400 mb-0.5">
+              <span>{act.tag || "一般"}</span>
+              <span>•</span>
+              <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getTypeBadge(act.type))}>
+                {ALL_ACTION_TYPES[act.type] || act.type}
+              </span>
+              {weaponCatInfo && (
+                <>
+                  <span>•</span>
+                  <span className="text-sky-300">{weaponCatInfo.label}</span>
+                </>
+              )}
+            </div>
+            <h3 className="text-xl font-black text-white break-words">
+              {act.name || "未命名項目"}
+            </h3>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-gray-400 hover:text-white outline-none shrink-0"
+            >
+              <Cross2Icon className="size-4" />
+            </button>
           )}
         </div>
 
-        {!isReadOnly && (
-          <div className="absolute right-2 flex gap-1 shrink-0 opacity-0 group-hover/header:opacity-100 transition-opacity bg-white/95 dark:bg-mirage-900/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-sm z-10 border border-mirage-200 dark:border-mirage-700">
-            {/* 2. 將星星按鈕移到這裡，放在編輯按鈕左側，並調整大小為 size-3.5 */}
-            <button onClick={(e) => { e.stopPropagation(); playClickSound(); onEdit(act); }} className="p-1 text-mirage-400 hover:text-primary outline-none"><Pencil1Icon className="size-3.5" /></button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                playClickSound();
-                if (confirmDelete) {
-                  onDelete(act.id);
-                } else {
-                  setConfirmDelete(true);
-                  setTimeout(() => setConfirmDelete(false), 3000);
-                }
-              }}
-              className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
-            >
-              {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className={cn("px-3 pb-3 flex flex-col flex-grow", act.hasRestTracker && "pb-10")}>
-        {(showHit || showDamage) && (
-          <div className="flex flex-wrap gap-2 mb-1.5">
+        {/* Combat, Save DC & Pure Condition Pills (No Heavy Dark Container Box) */}
+        {(showHit ||
+          showDamage ||
+          (act.hasSaveDc && computedSaveDc > 0) ||
+          (act.appliedConditions && act.appliedConditions.length > 0)) && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5">
             {showHit && (
               <button
-                onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", parseInt(toHitLabel) || 0, `${act.name} (命中)`); }}
-                className="bg-sky-50 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 px-2.5 py-0.5 rounded-full text-[12px] font-bold border border-sky-200 dark:border-sky-800 cursor-pointer hover:bg-sky-100 shadow-sm hover:-translate-y-0.5 transition-transform"
+                type="button"
+                disabled={isPreview}
+                onClick={() => {
+                  playClickSound();
+                  rollDice("1d20", totalHit, `${act.name}命中`);
+                }}
+                className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
               >
-                命中{toHitLabel}
+                <HitBadgeIcon />
+                <span>{formatModifier(totalHit)}</span>
               </button>
             )}
+
             {showDamage && (
               <button
-                onClick={(e) => {
-                  e.stopPropagation(); playClickSound();
-                  let dmgMod = 0;
-                  if (act.weaponStat && act.weaponStat !== "none" && act.addModToDamage !== false) {
-                    if (act.weaponStat === "finesse") dmgMod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
-                    else dmgMod = getAbilityModifier(tokenAbilities[act.weaponStat] || 10);
+                type="button"
+                disabled={isPreview}
+                onClick={() => {
+                  playClickSound();
+                  rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
+                  if (act.targetEffect && act.targetEffect !== "none" && onTriggerTargetEffect) {
+                    onTriggerTargetEffect(act, dmgFlat);
                   }
-                  const isBothOrDmg = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "damage";
-                  if (isBothOrDmg) dmgMod += (act.flatBonus || 0);
-                  rollDice(act.damageDice || "1d4", dmgMod, `${act.name} (傷害)`);
                 }}
-                className="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 px-2.5 py-0.5 rounded-full text-[12px] font-bold border border-red-200 dark:border-red-800 cursor-pointer hover:bg-red-100 shadow-sm hover:-translate-y-0.5 transition-transform flex items-center"
+                className={cn(
+                  "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border hover:brightness-110 outline-none",
+                  act.targetEffect === "heal"
+                    ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
+                    : act.targetEffect === "temp_hp"
+                    ? "bg-amber-500/20 text-amber-200 border-amber-400/40"
+                    : "bg-rose-500/20 text-rose-200 border-rose-400/40"
+                )}
               >
-                骰{damageLabel}
-                {act.damageType && act.damageType !== "none" && <span className="ml-1 opacity-70 font-medium">({DAMAGE_TYPES[act.damageType] || act.damageType})</span>}
+                {act.targetEffect === "heal" ? (
+                  <HealBadgeIcon />
+                ) : act.targetEffect === "temp_hp" ? (
+                  <ShieldBadgeIcon />
+                ) : (
+                  <DamageBadgeIcon />
+                )}
+                <span>{damageLabel}</span>
+                {act.damageType &&
+                  act.damageType !== "none" &&
+                  act.targetEffect !== "heal" &&
+                  act.targetEffect !== "temp_hp" && (
+                    <span className="opacity-90 font-bold">
+                      {DAMAGE_TYPES[act.damageType] || act.damageType}
+                    </span>
+                  )}
+              </button>
+            )}
+
+            {act.hasSaveDc && computedSaveDc > 0 && (
+              <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] border border-[#bb99ff]/40 text-xs font-black">
+                DC {computedSaveDc} {ABILITY_NAMES[act.saveAbility || "dex"]}
+                {act.saveHalfOnSuccess ? " 半傷" : ""}
+              </span>
+            )}
+
+            {(act.appliedConditions || []).map(cid => (
+              <span
+                key={cid}
+                className="px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/40 text-xs font-black"
+              >
+                {CONDITIONS_2024[cid] || cid}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Enlarged Combat Mastery Rule Box with Semantic Colors */}
+        {masteryInfo && masteryInfo.id !== "none" && (
+          <div className="mb-3.5 p-3.5 rounded-xl bg-[#222639] border border-amber-400/35 leading-relaxed">
+            <div className="flex items-center justify-between font-black text-amber-400 text-[15px] mb-1">
+              <span>戰鬥專精：{masteryInfo.name}</span>
+              {masteryInfo.hasToppleSave && (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] text-xs font-black">
+                  體質豁免 DC {toppleDc}
+                </span>
+              )}
+            </div>
+            <div className="text-[13px] font-bold text-gray-300 mb-1">
+              觸發條件：{renderHighlightedMasteryText(masteryInfo.trigger)}
+            </div>
+            <div className="text-[15px] text-gray-100 leading-relaxed">
+              {renderHighlightedMasteryText(masteryInfo.summary)}
+            </div>
+          </div>
+        )}
+
+        <div className="text-[15px] leading-relaxed whitespace-pre-wrap break-words text-gray-100">
+          {act.description || "尚無詳細說明。"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const SortableActionItem = React.memo(function SortableActionItem({
+  act,
+  onEdit,
+  onDelete,
+  onUpdate,
+  onTriggerTargetEffect,
+  onToggleFormSwitch,
+  passiveTotals,
+  profBonus,
+  tokenAbilities,
+  isReadOnly,
+  viewMode
+}: any) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: act.id });
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  const style: React.CSSProperties = {
+    transform: CSS.Translate.toString(transform),
+    transition: isDragging ? undefined : transition,
+    zIndex: isDragging ? 50 : 1
+  };
+  const isGrid = viewMode === "grid";
+  const activeForm = getActiveFormConfig(act);
+  const isExpandedActiveForm = Boolean(activeForm);
+
+  const showHit = act.hasHit ?? act.isWeapon;
+  const showDamage = act.hasDamage ?? act.isWeapon;
+  const isRanged =
+    act.attackType === "ranged" ||
+    act.weaponCategory === "simple_ranged" ||
+    act.weaponCategory === "martial_ranged";
+
+  let mod = 0;
+  if (act.weaponStat && act.weaponStat !== "none" && act.weaponStat !== "finesse") {
+    mod = getAbilityModifier(tokenAbilities[act.weaponStat] || 10);
+  } else if (act.weaponStat === "finesse") {
+    mod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
+  }
+
+  const passiveHitBonus = passiveTotals
+    ? isRanged
+      ? passiveTotals.ranged_hit
+      : passiveTotals.melee_hit
+    : 0;
+  const passiveDmgBonus = passiveTotals
+    ? isRanged
+      ? passiveTotals.ranged_damage
+      : passiveTotals.melee_damage
+    : 0;
+
+  let toHitLabel = "";
+  let damageLabel = "";
+  let dmgFlat = 0;
+
+  if (showHit || showDamage) {
+    const isBothOrHit = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "hit";
+    const isBothOrDmg = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "damage";
+
+    const totalHit =
+      (act.weaponStat === "none" ? 0 : mod) +
+      (act.isProficient ? profBonus : 0) +
+      (isBothOrHit ? Number(act.flatBonus || 0) : 0) +
+      passiveHitBonus;
+    toHitLabel = formatModifier(totalHit);
+
+    const addModToDmg = act.addModToDamage !== false;
+    dmgFlat =
+      (act.weaponStat === "none" || !addModToDmg ? 0 : mod) +
+      (isBothOrDmg ? Number(act.flatBonus || 0) : 0) +
+      (act.targetEffect === "heal" || act.targetEffect === "temp_hp" ? 0 : passiveDmgBonus);
+    damageLabel = `${act.damageDice || ""}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
+  }
+
+  const masteryInfo = act.weaponMastery ? COMBAT_MASTERIES[act.weaponMastery] : null;
+  const toppleDc = 8 + mod + profBonus;
+  const hasPassives = Array.isArray(act.passiveBonuses) && act.passiveBonuses.length > 0;
+
+  let computedSaveDc = 0;
+  if (act.hasSaveDc) {
+    computedSaveDc =
+      act.saveDcMode === "fixed"
+        ? Number(act.saveDcFixed) || 12
+        : 8 + profBonus + getAbilityModifier(tokenAbilities[act.saveDcAbility || "str"] || 10);
+  }
+
+  const maxCharges = act.hasRestTracker
+    ? act.restMaxMode === "pb"
+      ? profBonus
+      : Math.max(1, Number(act.restMax) || 1)
+    : 0;
+  const currentCharges =
+    act.restCurrent !== undefined
+      ? Math.min(maxCharges, Math.max(0, Number(act.restCurrent)))
+      : act.isRestUsed
+      ? 0
+      : maxCharges;
+
+  const extraFormActions = activeForm?.extraActions || [];
+
+  return (
+    <>
+      <div
+        ref={setNodeRef}
+        style={style}
+        {...(!isReadOnly ? { ...attributes, ...listeners } : {})}
+        onClick={() => {
+          if (!isDragging) {
+            playClickSound();
+            setDetailModalOpen(true);
+          }
+        }}
+        className={cn(
+          "relative bg-white dark:bg-mirage-900/50 border rounded-2xl shadow-sm flex flex-col overflow-hidden cursor-pointer select-none",
+          isExpandedActiveForm && isGrid && "col-span-2",
+          isDragging
+            ? "border-[#bb99ff] ring-2 ring-[#bb99ff] shadow-[0_0_18px_rgba(187,153,255,0.45)] opacity-95"
+            : isExpandedActiveForm
+            ? "border-[#bb99ff] shadow-[0_0_12px_rgba(187,153,255,0.28)] transition-colors"
+            : "border-mirage-200/70 dark:border-mirage-800/60 hover:border-mirage-300 dark:hover:border-mirage-700 transition-colors",
+          isGrid && !isExpandedActiveForm ? "h-full" : ""
+        )}
+      >
+        {/* Layer 1: Full-Width Title Header */}
+        <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5 relative group/header">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span className="font-bold text-[17px] text-mirage-900 dark:text-mirage-50 truncate">
+              {act.name}
+            </span>
+            {activeForm?.formName && (
+              <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] shrink-0">
+                {activeForm.formName}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0 group-hover/header:opacity-0 transition-opacity">
+            {act.type !== "note" && (
+              <span className={cn("text-[11px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(act.type))}>
+                {ALL_ACTION_TYPES[act.type] || act.type}
+              </span>
+            )}
+          </div>
+
+          {!isReadOnly && (
+            <div
+              onPointerDown={e => e.stopPropagation()}
+              onClick={e => e.stopPropagation()}
+              className="absolute right-2 top-2 flex gap-1 shrink-0 opacity-0 group-hover/header:opacity-100 transition-opacity bg-white/95 dark:bg-[#1e2235]/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-md z-10 border border-mirage-200 dark:border-white/15"
+            >
+              <button
+                onClick={() => {
+                  playClickSound();
+                  onEdit(act);
+                }}
+                className="p-1 text-mirage-400 hover:text-primary outline-none"
+                title="編輯"
+              >
+                <Pencil1Icon className="size-3.5" />
+              </button>
+              <button
+                onClick={() => {
+                  playClickSound();
+                  if (confirmDelete) {
+                    onDelete(act.id);
+                  } else {
+                    setConfirmDelete(true);
+                    setTimeout(() => setConfirmDelete(false), 3000);
+                  }
+                }}
+                className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+                title="刪除"
+              >
+                {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Layer 2: Full-Width Iconified Combat Capsules */}
+        {(showHit || showDamage || act.hasSaveDc || (masteryInfo && masteryInfo.id !== "none") || act.hasFormSwitch || hasPassives) && (
+          <div
+            onPointerDown={e => e.stopPropagation()}
+            className="px-3 pb-2 flex flex-wrap gap-1.5 items-center"
+          >
+            {showHit && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  playClickSound();
+                  rollDice("1d20", parseInt(toHitLabel) || 0, `${act.name}命中`);
+                }}
+                className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-transform hover:-translate-y-0.5 outline-none"
+              >
+                <HitBadgeIcon />
+                <span>{toHitLabel}</span>
+              </button>
+            )}
+
+            {showDamage && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  playClickSound();
+                  rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
+                  if (act.targetEffect && act.targetEffect !== "none" && onTriggerTargetEffect) {
+                    onTriggerTargetEffect(act, dmgFlat);
+                  }
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border cursor-pointer shadow-sm transition-transform hover:-translate-y-0.5 hover:brightness-110 outline-none",
+                  act.targetEffect === "heal"
+                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-400/40"
+                    : act.targetEffect === "temp_hp"
+                    ? "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-400/40"
+                    : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40"
+                )}
+              >
+                {act.targetEffect === "heal" ? (
+                  <HealBadgeIcon />
+                ) : act.targetEffect === "temp_hp" ? (
+                  <ShieldBadgeIcon />
+                ) : (
+                  <DamageBadgeIcon />
+                )}
+                <span>{damageLabel}</span>
+                {act.damageType &&
+                  act.damageType !== "none" &&
+                  act.targetEffect !== "heal" &&
+                  act.targetEffect !== "temp_hp" && (
+                    <span className="opacity-85 font-bold">
+                      {DAMAGE_TYPES[act.damageType] || act.damageType}
+                    </span>
+                  )}
+              </button>
+            )}
+
+            {act.hasSaveDc && computedSaveDc > 0 && (
+              <span className="bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-200 px-2.5 py-0.5 rounded-full text-[11px] font-black border border-violet-300 dark:border-violet-400/40">
+                DC {computedSaveDc} {ABILITY_NAMES[act.saveAbility || "dex"]}
+              </span>
+            )}
+
+            {masteryInfo && masteryInfo.id !== "none" && (
+              <span className="bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 px-2.5 py-0.5 rounded-full text-[11px] font-black border border-amber-300 dark:border-amber-400/40">
+                {masteryInfo.name}
+                {masteryInfo.hasToppleSave ? ` DC ${toppleDc}` : ""}
+              </span>
+            )}
+
+            {act.hasFormSwitch && !isReadOnly && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  playClickSound();
+                  if (onToggleFormSwitch) onToggleFormSwitch(act);
+                }}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border transition-all cursor-pointer shadow-sm outline-none",
+                  isExpandedActiveForm
+                    ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff]"
+                    : "bg-purple-100 dark:bg-purple-500/20 text-purple-800 dark:text-purple-200 border-purple-300 dark:border-purple-400/40"
+                )}
+              >
+                <MorphIcon />
+                <span>{isExpandedActiveForm ? "切換或解除" : "啟動型態"}</span>
+              </button>
+            )}
+
+            {!act.hasFormSwitch && hasPassives && !isReadOnly && (
+              <button
+                onClick={e => {
+                  e.stopPropagation();
+                  playClickSound();
+                  onUpdate({ ...act, isPassiveActive: act.isPassiveActive === false });
+                }}
+                className={cn(
+                  "px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer outline-none",
+                  act.isPassiveActive !== false
+                    ? "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 border-indigo-300 dark:border-indigo-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent"
+                )}
+              >
+                {act.isPassiveActive !== false ? "加成生效" : "加成停用"}
               </button>
             )}
           </div>
         )}
 
-        {act.description && (
-          <div
-            onClick={() => setIsExpanded(!isExpanded)}
-            className={cn(
-              "text-[15px] font-normal text-mirage-700 dark:text-mirage-300 leading-relaxed cursor-pointer hover:text-mirage-900 dark:hover:text-mirage-100 transition-colors",
-              !isExpanded ? "line-clamp-2 overflow-hidden max-h-[3.2em]" : "whitespace-pre-wrap"
+        {/* Layer 3: Side-by-Side Non-Clickable Thumbnail + Description */}
+        {(act.imageUrl || act.description) && (
+          <div className={cn("px-3 pb-3 flex items-start gap-2.5 flex-grow", act.hasRestTracker && !isExpandedActiveForm && "pb-9")}>
+            {act.imageUrl && (
+              <CroppedImage
+                src={act.imageUrl}
+                alt={act.name}
+                crop={act.imageCrop}
+                containerClassName="w-11 h-11 rounded-xl shrink-0 border border-mirage-200 dark:border-white/15 bg-black/25 pointer-events-none"
+              />
             )}
-            title={!isExpanded ? "點擊展開完整說明" : "點擊收合"}
+            {act.description && (
+              <div className="flex-1 min-w-0 text-[13px] font-normal text-mirage-600 dark:text-mirage-300 leading-relaxed line-clamp-2 break-words">
+                {act.description}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Layer 4: Full-Width List Layout for Active Form Traits & Exclusive Actions */}
+        {activeForm && (
+          <div
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+            className={cn("mx-3 mb-3 p-3 rounded-2xl bg-[#bb99ff]/10 border border-[#bb99ff]/30 flex flex-col gap-2", act.hasRestTracker && "mb-9")}
           >
-            {act.description}
+            {(activeForm.speedNote ||
+              (activeForm.darkvision && activeForm.darkvision > 0) ||
+              (activeForm.resistances && activeForm.resistances.length > 0) ||
+              (activeForm.vulnerabilities && activeForm.vulnerabilities.length > 0)) && (
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
+                {activeForm.speedNote && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                    <SpeedBootIcon />
+                    <span>{activeForm.speedNote}</span>
+                  </span>
+                )}
+                {activeForm.darkvision && activeForm.darkvision > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    <EyeVisionIcon />
+                    <span>{activeForm.darkvision} 呎</span>
+                  </span>
+                ) : null}
+                {(activeForm.resistances || []).map((r: string) => (
+                  <span
+                    key={`res-${r}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30"
+                  >
+                    <ResistShieldIcon />
+                    <span>{DAMAGE_TYPES[r] || r}</span>
+                  </span>
+                ))}
+                {(activeForm.vulnerabilities || []).map((v: string) => (
+                  <span
+                    key={`vul-${v}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/30"
+                  >
+                    <VulnerableCrackIcon />
+                    <span>{DAMAGE_TYPES[v] || v}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {extraFormActions.map((ea: any) => {
+              let eaMod = 0;
+              if (ea.hitStat === "finesse") {
+                eaMod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
+              } else if (ea.hitStat && ea.hitStat !== "none" && ea.hitStat !== "flat") {
+                eaMod = getAbilityModifier(tokenAbilities[ea.hitStat] || 10);
+              }
+              const eaHit =
+                ea.hitStat === "flat"
+                  ? Number(ea.flatHit || 0)
+                  : eaMod + (ea.isProficient !== false ? profBonus : 0) + Number(ea.flatHit || 0);
+              const eaDmgBonus =
+                (ea.hitStat !== "none" && ea.hitStat !== "flat" && ea.addModToDamage !== false ? eaMod : 0) +
+                Number(ea.damageBonus || 0);
+              const eaDmgStr = `${ea.damageDice || "1d6"}${eaDmgBonus !== 0 ? formatModifier(eaDmgBonus) : ""}`;
+
+              return (
+                <div
+                  key={ea.id}
+                  className="flex flex-col gap-1 bg-black/15 dark:bg-black/30 rounded-xl px-3 py-2"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[13px] font-black text-mirage-900 dark:text-white">
+                      {ea.name}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {ea.hitStat !== "none" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            rollDice("1d20", eaHit, `${ea.name}命中`);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-sky-500/20 text-sky-200 border border-sky-400/40 outline-none hover:brightness-110"
+                        >
+                          <HitBadgeIcon />
+                          <span>{formatModifier(eaHit)}</span>
+                        </button>
+                      )}
+                      {ea.damageDice && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            rollDice(ea.damageDice, eaDmgBonus, `${ea.name}傷害`);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-500/20 text-rose-200 border border-rose-400/40 outline-none hover:brightness-110"
+                        >
+                          <DamageBadgeIcon />
+                          <span>{eaDmgStr}</span>
+                          {ea.damageType && ea.damageType !== "none" && (
+                            <span>{DAMAGE_TYPES[ea.damageType]}</span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {ea.description && (
+                    <p className="text-xs text-mirage-600 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">
+                      {ea.description}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Bottom-Right Multi-Charge Tracker */}
+        {act.hasRestTracker && (
+          <div
+            onPointerDown={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+            className="absolute bottom-2 right-2.5 flex items-center gap-1.5 z-10"
+          >
+            {maxCharges > 1 ? (
+              <div className="flex items-center gap-1 bg-mirage-100 dark:bg-mirage-950/90 px-2 py-0.5 rounded-full border border-mirage-200 dark:border-mirage-700 shadow-sm">
+                <span className="text-[10px] font-black text-mirage-500 mr-0.5">
+                  {act.restType === "long" ? "長休" : "短休"}
+                </span>
+                {Array.from({ length: Math.min(maxCharges, 8) }).map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() => {
+                      playClickSound();
+                      const nextVal = idx + 1 === currentCharges ? idx : idx + 1;
+                      onUpdate({
+                        ...act,
+                        restCurrent: nextVal,
+                        isRestUsed: nextVal === 0
+                      });
+                    }}
+                    className={cn(
+                      "w-2.5 h-2.5 rounded-full border transition-all outline-none",
+                      idx < currentCharges
+                        ? act.restType === "long"
+                          ? "bg-blue-500 border-blue-400"
+                          : "bg-emerald-500 border-emerald-400"
+                        : "border-mirage-400 dark:border-mirage-600 bg-transparent"
+                    )}
+                  />
+                ))}
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  playClickSound();
+                  const nextUsed = !act.isRestUsed;
+                  onUpdate({
+                    ...act,
+                    isRestUsed: nextUsed,
+                    restCurrent: nextUsed ? 0 : 1
+                  });
+                }}
+                className={cn(
+                  "px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 transition-all shadow-sm cursor-pointer border",
+                  act.isRestUsed
+                    ? "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-mirage-200 dark:border-mirage-700"
+                    : act.restType === "long"
+                    ? "bg-blue-600 text-white border-blue-500 hover:bg-blue-700"
+                    : "bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700"
+                )}
+              >
+                {act.rechargeRange ? `充能 ${act.rechargeRange}` : act.restType === "long" ? "長休" : "短休"}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {act.hasRestTracker && (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            playClickSound();
-            onUpdate({ ...act, isRestUsed: !act.isRestUsed });
-          }}
-          className={cn(
-            "absolute bottom-2.5 right-2.5 px-2.5 py-0.5 rounded-full text-[10px] font-black shrink-0 transition-all shadow-sm z-10 cursor-pointer border hover:-translate-y-0.5",
-            act.isRestUsed
-              ? "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-mirage-200 dark:border-mirage-700"
-              : (act.restType === "long" ? "bg-blue-600 text-white border-blue-500 hover:bg-blue-700" : "bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700")
-          )}
-          title={act.isRestUsed ? "已消耗 (點擊恢復)" : "點擊消耗"}
+      {/* Action Detail Inspection Modal */}
+      {detailModalOpen && (
+        <div
+          onClick={() => setDetailModalOpen(false)}
+          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
         >
-          {act.restType === "long" ? "長休" : "短休"}
-        </button>
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-[400px] max-h-[84vh] flex flex-col animate-in zoom-in-95 duration-150"
+          >
+            <ActionDetailContent
+              act={act}
+              profBonus={profBonus}
+              tokenAbilities={tokenAbilities}
+              passiveTotals={passiveTotals}
+              onClose={() => setDetailModalOpen(false)}
+              onOpenLightbox={() => setLightboxOpen(true)}
+              onTriggerTargetEffect={onTriggerTargetEffect}
+            />
+          </div>
+        </div>
       )}
-    </div>
-  );
-}, (prevProps, nextProps) => {
-  return (
-    prevProps.act === nextProps.act &&
-    prevProps.viewMode === nextProps.viewMode &&
-    prevProps.isReadOnly === nextProps.isReadOnly &&
-    prevProps.profBonus === nextProps.profBonus &&
-    prevProps.tokenAbilities === nextProps.tokenAbilities
+
+      {lightboxOpen && act.imageUrl && (
+        <LightboxOverlay
+          src={act.imageUrl}
+          title={act.name}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
+    </>
   );
 });
 
@@ -662,7 +1544,7 @@ export const SortableJournalCard = React.memo(function SortableJournalCard({ car
   return prevProps.card === nextProps.card && prevProps.isReadOnly === nextProps.isReadOnly && prevProps.viewMode === nextProps.viewMode;
 });
 
-export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSave, onCancel, role, inventory }: any) {
+export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSave, onCancel, role, inventory, tokenId }: any) {
   const [form, setForm] = useState<any>({
     name: "", tag: defaultTag || "一般", type: isNote ? "note" : Object.keys(allowedTypes)[0],
     hasRestTracker: false, restType: "short", weaponStat: "str", attackType: "melee", isProficient: true, addModToDamage: true, damageDice: "1d8", damageType: "none", description: "", flatBonus: initialData?.flatBonus || 0,
@@ -721,7 +1603,40 @@ export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSa
   };
 
   return (
+    
     <div className="border border-primary/20 bg-white dark:bg-mirage-950 p-4 rounded-[1.5rem] shadow-inner animate-in fade-in">
+      {!isNote && tokenId && (
+        <div className="flex items-center gap-2 mb-3">
+          <button
+            type="button"
+            onClick={() => {
+              onCancel();
+              openActionWorkshopModal(tokenId, {
+                actionId: initialData?.id,
+                defaultTag: defaultTag || "一般",
+                step: "import"
+              });
+            }}
+            className="flex-1 py-2 px-3 rounded-xl bg-[#bb99ff]/15 hover:bg-[#bb99ff]/25 text-[#bb99ff] border border-[#bb99ff]/30 text-xs font-black transition-all outline-none"
+          >
+            從背包引導匯入
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onCancel();
+              openActionWorkshopModal(tokenId, {
+                actionId: initialData?.id,
+                defaultTag: defaultTag || "一般",
+                step: "combat"
+              });
+            }}
+            className="flex-1 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border border-amber-500/30 text-xs font-black transition-all outline-none"
+          >
+            進階專精與型態工坊
+          </button>
+        </div>
+      )}
 
       {!isNote && (
         <div className="flex bg-mirage-100 dark:bg-mirage-900/50 rounded-2xl p-1.5 mb-4 shadow-inner">

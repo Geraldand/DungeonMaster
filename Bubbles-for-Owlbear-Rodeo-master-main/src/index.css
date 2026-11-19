@@ -32,3 +32,28 @@ input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
+/* Custom scrollbar for editor textareas and modal lists */
+.editor-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 129, 216, 0.55) rgba(0, 0, 0, 0.18);
+}
+
+.editor-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.editor-scrollbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 9999px;
+  margin: 4px 0;
+}
+
+.editor-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(156, 129, 216, 0.55);
+  border-radius: 9999px;
+}
+
+.editor-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 129, 216, 0.9);
+}

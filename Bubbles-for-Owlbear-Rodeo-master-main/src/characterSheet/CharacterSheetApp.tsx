@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { LockClosedIcon, EyeOpenIcon, EyeClosedIcon, Pencil1Icon, ChevronLeftIcon, ChevronRightIcon, GridIcon, ListBulletIcon, TextIcon, Cross2Icon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 // ▼ 從 SheetComponents 匯入 HeaderNumericInput ▼
-import { playClickSound, HeaderNumericInput } from "./SheetComponents";
+import { playClickSound, HeaderNumericInput, computeActivePassiveBonuses, EyeVisionIcon } from "./SheetComponents";
 import { TokenProvider } from "./TokenContext";
 import StatsTab from "./tabs/StatsTab";
 import ActionsTab from "./tabs/ActionsTab";
@@ -396,6 +396,8 @@ export default function CharacterSheetApp({
   const isReadOnly = role === "PLAYER" && sheetPermission === "readonly";
   const profBonus = getProficiencyBonus(token.level);
   const imageUrl = (token.item as any).image?.url;
+  const passiveTotals = computeActivePassiveBonuses(token.actions || []);
+  const initiativeTotal = getAbilityModifier(token.abilities.dex) + passiveTotals.initiative;
 
   if (role === "PLAYER" && (sheetPermission === "hidden" || sheetPermission === "name_only")) {
     return (
@@ -454,17 +456,39 @@ export default function CharacterSheetApp({
                   
                   {/* ▼ 將遺失的熟練加值補回 ▼ */}
                   <span className="ml-0.5 text-primary dark:text-primary-dark">熟練 +{profBonus}</span>
+                  {passiveTotals.darkvision > 0 && (
+                    <span
+                      title="黑暗視覺距離"
+                      className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 text-[10px] font-black"
+                    >
+                      <EyeVisionIcon className="size-3" />
+                      <span>{passiveTotals.darkvision} 呎</span>
+                    </span>
+                  )}
+                  
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0 ml-2">
               <Button
                 variant="outline"
-                onClick={() => { playClickSound(); rollDice("1d20", getAbilityModifier(token.abilities.dex), "先攻 (Initiative)", tokenId); }}
+                onClick={() => {
+                  playClickSound();
+                  rollDice("1d20", initiativeTotal, "先攻檢定", tokenId);
+                }}
                 className="h-7 rounded-full px-2.5 font-bold text-xs shadow-sm bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-mirage-700 dark:text-mirage-300 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors flex items-center gap-1"
               >
                 <span>先攻</span>
-                <span className="text-primary dark:text-primary-dark font-black">{formatModifier(getAbilityModifier(token.abilities.dex))}</span>
+                <span
+                  className={cn(
+                    "font-black",
+                    passiveTotals.initiative !== 0
+                      ? "text-[#bb99ff]"
+                      : "text-primary dark:text-primary-dark"
+                  )}
+                >
+                  {formatModifier(initiativeTotal)}
+                </span>
               </Button>
               {role === "GM" && (
                 <Button size="icon" variant="ghost" onClick={async () => { 
@@ -553,9 +577,20 @@ export default function CharacterSheetApp({
             </div>
             {!isReadOnly && (
               <div className="flex flex-col items-center bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-2xl py-1 px-2">
-                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">護甲 AC</span>
-                {/* 替換為 HeaderNumericInput */}
-                <HeaderNumericInput isReadOnly={isReadOnly} value={token.armorClass} onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)} className="w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300" />
+                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">
+                  護甲 AC
+                  {passiveTotals.ac !== 0 && (
+                    <span className="ml-1 text-[#bb99ff] font-black">
+                      ({formatModifier(passiveTotals.ac)})
+                    </span>
+                  )}
+                </span>
+                <HeaderNumericInput
+                  isReadOnly={isReadOnly}
+                  value={token.armorClass}
+                  onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)}
+                  className="w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300"
+                />
               </div>
             )}
           </div>

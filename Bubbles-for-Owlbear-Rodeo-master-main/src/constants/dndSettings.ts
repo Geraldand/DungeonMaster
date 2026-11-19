@@ -62,3 +62,847 @@ export const XP_THRESHOLDS = [
   305000,   // Level 19
   355000    // Level 20
 ];
+export const ITEM_TYPE_LABELS: Record<string, string> = {
+  gear: "一般物資",
+  weapon: "武器",
+  armor: "護甲",
+  shield: "盾牌",
+  consumable: "消耗品",
+  magic: "魔法奇物"
+};
+
+export const WEAPON_CATEGORY_LABELS: Record<string, string> = {
+  simple_melee: "簡易近戰武器",
+  simple_ranged: "簡易遠程武器",
+  martial_melee: "軍用近戰武器",
+  martial_ranged: "軍用遠程武器"
+};
+
+export const WEAPON_PROPERTIES_LIST: { id: string; label: string }[] = [
+  { id: "light", label: "輕型" },
+  { id: "finesse", label: "靈巧" },
+  { id: "two_handed", label: "雙手" },
+  { id: "versatile", label: "多用" },
+  { id: "heavy", label: "重型" },
+  { id: "ranged", label: "射程" },
+  { id: "loading", label: "裝填" },
+  { id: "thrown", label: "投擲" },
+  { id: "reach", label: "觸及" },
+  { id: "ammunition", label: "彈藥" }
+];
+
+export const WEAPON_MASTERIES: Record<string, { name: string; desc: string }> = {
+  none: { name: "無專精", desc: "" },
+  cleave: {
+    name: "順劈",
+    desc: "近戰命中一個生物時，可對觸及內且距離目標 5 呎內的第二個生物進行一次近戰攻擊檢定（每回合限一次），命中造成的傷害不加屬性調整值（除非為負值）。"
+  },
+  graze: {
+    name: "擦傷",
+    desc: "攻擊檢定未命中一個生物時，仍可對該目標造成等同於你攻擊所用屬性調整值的同類型傷害（最低為 0）。"
+  },
+  nick: {
+    name: "迅擊",
+    desc: "發動輕型武器的額外攻擊時，可併入你的攻擊動作中發動，而無須消耗附贈動作（每回合限一次）。"
+  },
+  push: {
+    name: "推離",
+    desc: "命中一個體型不超過大型的生物時，可將其直接往遠離你的方向直線推開至多 10 呎。"
+  },
+  sap: {
+    name: "力竭",
+    desc: "命中一個生物時，該目標在你的下個回合開始前，其進行的下一次攻擊檢定具有劣勢。"
+  },
+  slow: {
+    name: "減速",
+    desc: "命中一個生物並造成傷害時，可使其速度降低 10 呎，持續至你的下個回合開始（多次命中不疊加）。"
+  },
+  topple: {
+    name: "推倒",
+    desc: "命中一個生物時，可迫使其進行一次體質豁免（DC 為 8 ＋ 攻擊屬性調整值 ＋ 熟練加值），失敗則陷入倒地狀態。"
+  },
+  vex: {
+    name: "侵擾",
+    desc: "命中一個生物並造成傷害時，你在下個回合結束前對該目標進行的下一次攻擊檢定具有優勢。"
+  }
+};
+
+export const ARMOR_TYPE_LABELS: Record<string, string> = {
+  light: "輕甲（敏捷全加）",
+  medium: "中甲（敏捷上限+2）",
+  heavy: "重甲（無敏捷加值）",
+  shield: "盾牌（AC+2）"
+};
+
+export const CONTAINER_DEFAULT_LIMITS: Record<
+  string,
+  { maxWeight: number; maxCount?: number; unitLabel: string }
+> = {
+  equipped: { maxWeight: 0, unitLabel: "穿戴中" },
+  backpack: { maxWeight: 30, unitLabel: "容量 30 lb" },
+  pouch: { maxWeight: 6, unitLabel: "容量 6 lb" },
+  sack: { maxWeight: 30, unitLabel: "容量 30 lb" },
+  quiver: { maxWeight: 6, maxCount: 20, unitLabel: "容量 20 支" },
+  component_pouch: { maxWeight: 6, unitLabel: "容量 6 lb" },
+  magic: { maxWeight: 0, unitLabel: "魔法收納" },
+  other: { maxWeight: 0, unitLabel: "備用空間" }
+};
+
+export const INVENTORY_THEMES: Record<
+  string,
+  { bg: string; panel: string; text: string; border: string; accent: string; label: string }
+> = {
+  mirage: {
+    bg: "#0f172a",
+    panel: "#1e293b",
+    text: "#f8fafc",
+    border: "rgba(255, 255, 255, 0.1)",
+    accent: "#bb99ff",
+    label: "預設深色面板"
+  },
+  parchment: {
+    bg: "#f4e4bc",
+    panel: "#ebd5a0",
+    text: "#3e2723",
+    border: "rgba(120, 85, 58, 0.25)",
+    accent: "#b45309",
+    label: "羊皮紙卷"
+  },
+  vellum: {
+    bg: "#fbf7ec",
+    panel: "#f2ead5",
+    text: "#2c1e16",
+    border: "rgba(120, 85, 58, 0.2)",
+    accent: "#9a3412",
+    label: "象牙書頁"
+  },
+  leather: {
+    bg: "#3b281e",
+    panel: "#4d3529",
+    text: "#f5e6cc",
+    border: "rgba(245, 158, 11, 0.22)",
+    accent: "#fbbf24",
+    label: "行旅皮革"
+  },
+  arcane: {
+    bg: "#1e1b4b",
+    panel: "#2e2968",
+    text: "#e0e7ff",
+    border: "rgba(168, 85, 247, 0.25)",
+    accent: "#c084fc",
+    label: "奧術星輝"
+  },
+  emerald: {
+    bg: "#132a20",
+    panel: "#1c3d2f",
+    text: "#dcfce7",
+    border: "rgba(52, 211, 153, 0.22)",
+    accent: "#34d399",
+    label: "翠林行囊"
+  },
+  crimson: {
+    bg: "#2a0e11",
+    panel: "#3d161b",
+    text: "#ffe4e6",
+    border: "rgba(244, 63, 94, 0.25)",
+    accent: "#fb7185",
+    label: "赤紅戰記"
+  },
+  blueprint: {
+    bg: "#13293d",
+    panel: "#1b3b58",
+    text: "#e0f2fe",
+    border: "rgba(56, 189, 248, 0.25)",
+    accent: "#38bdf8",
+    label: "工匠藍圖"
+  }
+};
+export const WEAPON_CATEGORIES: Record<string, { label: string; attackType: "melee" | "ranged" }> = {
+  none: { label: "一般動作或非武器", attackType: "melee" },
+  simple_melee: { label: "簡易近戰武器", attackType: "melee" },
+  simple_ranged: { label: "簡易遠程武器", attackType: "ranged" },
+  martial_melee: { label: "軍用近戰武器", attackType: "melee" },
+  martial_ranged: { label: "軍用遠程武器", attackType: "ranged" }
+};
+
+export interface CombatMasteryInfo {
+  id: string;
+  name: string;
+  subtitle: string;
+  trigger: string;
+  summary: string;
+  weapons: string[];
+  hasToppleSave?: boolean;
+}
+
+export const COMBAT_MASTERIES: Record<string, CombatMasteryInfo> = {
+  none: {
+    id: "none",
+    name: "無專精",
+    subtitle: "",
+    trigger: "",
+    summary: "",
+    weapons: []
+  },
+  cleave: {
+    id: "cleave",
+    name: "順劈",
+    subtitle: "近戰武裝專精",
+    trigger: "近戰攻擊檢定命中一個生物，每回合限一次",
+    summary: "可對位於第一個生物 5 呎內且同樣在攻擊距離內的第二個生物進行一次近戰攻擊檢定。若命中，承受該武器傷害，除非調整值為負否則不加屬性調整值。",
+    weapons: ["巨斧", "長柄斧"]
+  },
+  graze: {
+    id: "graze",
+    name: "擦傷",
+    subtitle: "近戰武裝專精",
+    trigger: "攻擊檢定未命中生物",
+    summary: "對該目標造成等同於該次攻擊檢定所使用屬性調整值的同類型傷害。",
+    weapons: ["長柄刀", "巨劍"]
+  },
+  nick: {
+    id: "nick",
+    name: "劃割",
+    subtitle: "輕型武器專精",
+    trigger: "進行輕型屬性的額外攻擊，每回合限一次",
+    summary: "在進行雙持輕型武器作戰時，將額外發動的攻擊次數直接併入主要攻擊動作內，不消耗附贈動作。",
+    weapons: ["匕首", "輕型鐵鎚", "鐮刀", "彎刀"]
+  },
+  push: {
+    id: "push",
+    name: "推撞",
+    subtitle: "衝擊武器專精",
+    trigger: "命中大型或更小體型的生物",
+    summary: "利用武器衝擊力重擊敵人，強迫目標直接沿直線遠離自己最多 10 呎距離。",
+    weapons: ["巨木棒", "長柄長矛", "戰鎚", "重弩"]
+  },
+  sap: {
+    id: "sap",
+    name: "損耗",
+    subtitle: "壓制武器專精",
+    trigger: "命中生物",
+    summary: "干擾對手的架勢，該目標在你下個回合開始前的下一次攻擊檢定具有劣勢。",
+    weapons: ["硬頭槌", "短矛", "連枷", "長劍", "晨曦之星", "戰鎬"]
+  },
+  slow: {
+    id: "slow",
+    name: "緩速",
+    subtitle: "牽制武器專精",
+    trigger: "命中生物並造成傷害",
+    summary: "削弱敵人的移動步伐，使其速度降低 10 呎，持續至你下個回合開始，多次命中不疊加。",
+    weapons: ["木棒", "標槍", "輕弩", "投石索", "長鞭", "長弓", "滑膛槍"]
+  },
+  topple: {
+    id: "topple",
+    name: "摔絆",
+    subtitle: "擊倒武器專精",
+    trigger: "命中生物",
+    summary: "強迫目標進行體質豁免，若失敗則該生物直接陷入倒地狀態。",
+    weapons: ["長棍", "戰斧", "騎槍", "重錘", "三叉戟"],
+    hasToppleSave: true
+  },
+  vex: {
+    id: "vex",
+    name: "干擾",
+    subtitle: "連段武器專精",
+    trigger: "命中生物並造成傷害",
+    summary: "使你在下個回合結束前對該生物進行的下一次攻擊檢定具有優勢。",
+    weapons: ["手斧", "飛鏢", "短弓", "刺劍", "短劍", "吹箭", "手弩", "手槍"]
+  }
+};
+
+export const BONUS_TARGET_LABELS: Record<string, string> = {
+  melee_hit: "近戰攻擊命中",
+  ranged_hit: "遠程攻擊命中",
+  all_hit: "所有攻擊命中",
+  melee_damage: "近戰攻擊傷害",
+  ranged_damage: "遠程攻擊傷害",
+  all_damage: "所有攻擊傷害",
+  ac: "護甲等級",
+  initiative: "先攻檢定",
+  darkvision: "黑暗視覺呎數",
+  all_saves: "所有豁免檢定",
+  str_save: "力量豁免",
+  dex_save: "敏捷豁免",
+  con_save: "體質豁免",
+  int_save: "智力豁免",
+  wis_save: "感知豁免",
+  cha_save: "魅力豁免",
+  all_skills: "所有技能檢定",
+  skill: "指定技能檢定"
+};
+
+// Official 15 conditions from 2024 Player's Handbook
+export const CONDITIONS_2024: Record<string, string> = {
+  blinded: "目盲",
+  charmed: "魅惑",
+  deafened: "耳聾",
+  exhaustion: "力竭",
+  frightened: "恐慌",
+  grappled: "受擒",
+  incapacitated: "失能",
+  invisible: "隱形",
+  paralyzed: "麻痺",
+  petrified: "石化",
+  poisoned: "中毒",
+  prone: "倒地",
+  restrained: "束縛",
+  stunned: "震懾",
+  unconscious: "昏迷"
+};
+
+export interface QuickActionTemplate {
+  id: string;
+  group: "weapons" | "feats" | "classes";
+  name: string;
+  subtitle: string;
+  preset: Record<string, any>;
+}
+
+// Built-in 2024 rules templates for rapid character setup
+export const QUICK_BROWSE_TEMPLATES: QuickActionTemplate[] = [
+  // Standard 2024 Weapons
+  {
+    id: "tpl-longsword",
+    group: "weapons",
+    name: "長劍",
+    subtitle: "軍用近戰 • 1d8 揮砍 • 損耗",
+    preset: {
+      name: "長劍",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "martial_melee",
+      attackType: "melee",
+      weaponStat: "str",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d8",
+      damageType: "slashing",
+      weaponMastery: "sap",
+      description: "軍用近戰武器，具備多用 1d10 特性。命中生物時觸發損耗專精，使目標下一次攻擊檢定具有劣勢。"
+    }
+  },
+  {
+    id: "tpl-greatsword",
+    group: "weapons",
+    name: "巨劍",
+    subtitle: "軍用近戰 • 2d6 揮砍 • 擦傷",
+    preset: {
+      name: "巨劍",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "martial_melee",
+      attackType: "melee",
+      weaponStat: "str",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "2d6",
+      damageType: "slashing",
+      weaponMastery: "graze",
+      description: "軍用近戰武器，重型、雙手。未命中生物時觸發擦傷專精，仍造成等同於力量調整值的揮砍傷害。"
+    }
+  },
+  {
+    id: "tpl-rapier",
+    group: "weapons",
+    name: "刺劍",
+    subtitle: "軍用近戰 • 1d8 穿刺 • 干擾",
+    preset: {
+      name: "刺劍",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "martial_melee",
+      attackType: "melee",
+      weaponStat: "finesse",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d8",
+      damageType: "piercing",
+      weaponMastery: "vex",
+      description: "軍用近戰武器，靈巧。命中並造成傷害時觸發干擾專精，下一次對該目標的攻擊檢定具有優勢。"
+    }
+  },
+  {
+    id: "tpl-dagger",
+    group: "weapons",
+    name: "匕首",
+    subtitle: "簡易近戰 • 1d4 穿刺 • 劃割",
+    preset: {
+      name: "匕首",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "simple_melee",
+      attackType: "melee",
+      weaponStat: "finesse",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d4",
+      damageType: "piercing",
+      weaponMastery: "nick",
+      description: "簡易近戰武器，靈巧、輕型、投擲 20/60 呎。雙持輕型武器時觸發劃割專精，額外攻擊併入主要動作。"
+    }
+  },
+  {
+    id: "tpl-longbow",
+    group: "weapons",
+    name: "長弓",
+    subtitle: "軍用遠程 • 1d8 穿刺 • 緩速",
+    preset: {
+      name: "長弓",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "martial_ranged",
+      attackType: "ranged",
+      weaponStat: "dex",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d8",
+      damageType: "piercing",
+      weaponMastery: "slow",
+      description: "軍用遠程武器，彈藥射程 150/600 呎、重型、雙手。命中並造成傷害時觸發緩速專精，使目標速度降低 10 呎。"
+    }
+  },
+  {
+    id: "tpl-shortbow",
+    group: "weapons",
+    name: "短弓",
+    subtitle: "簡易遠程 • 1d6 穿刺 • 干擾",
+    preset: {
+      name: "短弓",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "simple_ranged",
+      attackType: "ranged",
+      weaponStat: "dex",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d6",
+      damageType: "piercing",
+      weaponMastery: "vex",
+      description: "簡易遠程武器，彈藥射程 80/320 呎、雙手。命中並造成傷害時觸發干擾專精，下一次對該目標攻擊具有優勢。"
+    }
+  },
+  {
+    id: "tpl-warhammer",
+    group: "weapons",
+    name: "戰鎚",
+    subtitle: "軍用近戰 • 1d8 鈍擊 • 推撞",
+    preset: {
+      name: "戰鎚",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "martial_melee",
+      attackType: "melee",
+      weaponStat: "str",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d8",
+      damageType: "bludgeoning",
+      weaponMastery: "push",
+      description: "軍用近戰武器，多用 1d10。命中大型或更小生物時觸發推撞專精，將目標直線推離最多 10 呎。"
+    }
+  },
+  {
+    id: "tpl-quarterstaff",
+    group: "weapons",
+    name: "長棍",
+    subtitle: "簡易近戰 • 1d6 鈍擊 • 摔絆",
+    preset: {
+      name: "長棍",
+      type: "action",
+      tag: "武器攻擊",
+      weaponCategory: "simple_melee",
+      attackType: "melee",
+      weaponStat: "str",
+      isProficient: true,
+      addModToDamage: true,
+      hasHit: true,
+      hasDamage: true,
+      damageDice: "1d6",
+      damageType: "bludgeoning",
+      weaponMastery: "topple",
+      description: "簡易近戰武器，多用 1d8。命中生物時觸發摔絆專精，迫使目標進行體質豁免，失敗則陷入倒地狀態。"
+    }
+  },
+
+  // Fighting Styles & Feats
+  {
+    id: "tpl-fs-archery",
+    group: "feats",
+    name: "箭術戰鬥風格",
+    subtitle: "常駐特性 • 遠程攻擊命中 +2",
+    preset: {
+      name: "箭術戰鬥風格",
+      type: "feature",
+      tag: "專長與特性",
+      hasHit: false,
+      hasDamage: false,
+      isPassiveActive: true,
+      passiveBonuses: [{ id: "pb-archery", target: "ranged_hit", value: 2 }],
+      description: "你使用遠程武器進行的攻擊檢定獲得 +2 加值。"
+    }
+  },
+  {
+    id: "tpl-fs-dueling",
+    group: "feats",
+    name: "決鬥戰鬥風格",
+    subtitle: "常駐特性 • 近戰武器傷害 +2",
+    preset: {
+      name: "決鬥戰鬥風格",
+      type: "feature",
+      tag: "專長與特性",
+      hasHit: false,
+      hasDamage: false,
+      isPassiveActive: true,
+      passiveBonuses: [{ id: "pb-dueling", target: "melee_damage", value: 2 }],
+      description: "當你單手握持一把近戰武器且未持用其他武器時，你以該武器進行的傷害擲骰獲得 +2 加值。"
+    }
+  },
+  {
+    id: "tpl-fs-defense",
+    group: "feats",
+    name: "防禦戰鬥風格",
+    subtitle: "常駐特性 • 護甲等級 +1",
+    preset: {
+      name: "防禦戰鬥風格",
+      type: "feature",
+      tag: "專長與特性",
+      hasHit: false,
+      hasDamage: false,
+      isPassiveActive: true,
+      passiveBonuses: [{ id: "pb-defense", target: "ac", value: 1 }],
+      description: "當你穿著輕甲、中甲或重甲時，你的護甲等級獲得 +1 加值。"
+    }
+  },
+  {
+    id: "tpl-feat-alert",
+    group: "feats",
+    name: "警覺專長",
+    subtitle: "起源專長 • 先攻檢定獲得熟練加值",
+    preset: {
+      name: "警覺專長",
+      type: "feature",
+      tag: "專長與特性",
+      hasHit: false,
+      hasDamage: false,
+      isPassiveActive: true,
+      passiveBonuses: [{ id: "pb-alert", target: "initiative", value: 2 }],
+      description: "你在先攻檢定中加上熟練加值，且在先攻擲骰後可與一名自願的盟友交換先攻順序。"
+    }
+  },
+  {
+    id: "tpl-feat-healer",
+    group: "feats",
+    name: "戰地醫療包照護",
+    subtitle: "起源專長 • 選擇目標恢復生命值",
+    preset: {
+      name: "戰地醫療包照護",
+      type: "action",
+      tag: "專長與特性",
+      hasHit: false,
+      hasDamage: true,
+      weaponStat: "none",
+      addModToDamage: false,
+      damageDice: "1d6",
+      flatBonus: 2,
+      bonusTarget: "both",
+      targetEffect: "heal",
+      description: "以一個操作動作消耗醫療包照護 5 呎內的生物，該生物可消耗一枚生命骰並恢復等同於骰值加上你熟練加值的生命值。"
+    }
+  },
+
+  // Class Features & Universal Form Switches
+  {
+    id: "tpl-barb-rage",
+    group: "classes",
+    name: "野蠻人狂暴",
+    subtitle: "附贈動作 • 型態切換 • 近戰傷害 +2",
+    preset: {
+      name: "野蠻人狂暴",
+      type: "bonus_action",
+      tag: "職業能力",
+      hasHit: false,
+      hasDamage: false,
+      hasRestTracker: true,
+      restType: "long",
+      hasFormSwitch: true,
+      isFormActive: false,
+      passiveBonuses: [{ id: "pb-rage", target: "melee_damage", value: 2 }],
+      formConfig: {
+        formName: "狂暴狀態",
+        tempHp: 0,
+        acMode: "none",
+        acValue: 0
+      },
+      description: "以附贈動作進入狂暴。啟動期間獲得鈍擊、穿刺與揮砍傷害抗性，力量檢定與力量豁免具有優勢，且力量近戰攻擊獲得狂暴傷害加值。"
+    }
+  },
+  {
+    id: "tpl-druid-bear",
+    group: "classes",
+    name: "荒野形態：棕熊",
+    subtitle: "附贈動作 • 變身切換 • AC 11 • 臨時生命 34",
+    preset: {
+      name: "荒野形態：棕熊",
+      type: "bonus_action",
+      tag: "職業能力",
+      hasHit: true,
+      hasDamage: true,
+      weaponStat: "str",
+      isProficient: true,
+      addModToDamage: true,
+      damageDice: "2d6",
+      damageType: "slashing",
+      hasRestTracker: true,
+      restType: "short",
+      hasFormSwitch: true,
+      isFormActive: false,
+      formConfig: {
+        formName: "棕熊型態",
+        tempHp: 34,
+        acMode: "override",
+        acValue: 11,
+        overrideStr: 19,
+        overrideDex: 10,
+        overrideCon: 16
+      },
+      description: "變身為大型棕熊，保留智力、感知與魅力，覆蓋力量 19、敏捷 10、體質 16 與 AC 11，並獲得臨時生命值。爪擊造成 2d6 揮砍傷害。"
+    }
+  },
+  {
+    id: "tpl-fighter-wind",
+    group: "classes",
+    name: "戰士回氣",
+    subtitle: "附贈動作 • 自我恢復 1d10 生命值",
+    preset: {
+      name: "戰士回氣",
+      type: "bonus_action",
+      tag: "職業能力",
+      hasHit: false,
+      hasDamage: true,
+      weaponStat: "none",
+      addModToDamage: false,
+      damageDice: "1d10",
+      flatBonus: 1,
+      bonusTarget: "both",
+      targetEffect: "heal",
+      hasRestTracker: true,
+      restType: "short",
+      description: "在你的回合中以附贈動作重振精神，恢復等同於 1d10 加上戰士等級的生命值。"
+    }
+  },
+  {
+    id: "tpl-paladin-hands",
+    group: "classes",
+    name: "聖武士聖療",
+    subtitle: "附贈動作 • 選擇目標恢復生命值",
+    preset: {
+      name: "聖武士聖療",
+      type: "bonus_action",
+      tag: "職業能力",
+      hasHit: false,
+      hasDamage: true,
+      weaponStat: "none",
+      addModToDamage: false,
+      damageDice: "1d6",
+      flatBonus: 0,
+      bonusTarget: "both",
+      targetEffect: "heal",
+      hasRestTracker: true,
+      restType: "long",
+      description: "你的祝福之觸可治療傷口。從聖療池中消耗點數為觸及內的生物恢復等量生命值，或消耗 5 點解除中毒狀態。"
+    }
+  },
+  {
+    id: "tpl-rogue-sneak",
+    group: "classes",
+    name: "遊蕩者偷襲",
+    subtitle: "特性 • 額外精準傷害骰",
+    preset: {
+      name: "遊蕩者偷襲",
+      type: "feature",
+      tag: "職業能力",
+      hasHit: false,
+      hasDamage: true,
+      weaponStat: "none",
+      addModToDamage: false,
+      damageDice: "1d6",
+      damageType: "piercing",
+      description: "每回合一次，當你使用靈巧或遠程武器命中具有優勢的目標，或目標 5 呎內有未失能的盟友時，可額外造成偷襲傷害。"
+    }
+  },
+  {
+    id: "tpl-bard-inspire",
+    group: "classes",
+    name: "吟遊詩人激勵",
+    subtitle: "附贈動作 • 賦予隊友激勵骰",
+    preset: {
+      name: "吟遊詩人激勵",
+      type: "bonus_action",
+      tag: "職業能力",
+      hasHit: false,
+      hasDamage: true,
+      weaponStat: "none",
+      addModToDamage: false,
+      damageDice: "1d6",
+      targetEffect: "temp_hp",
+      hasRestTracker: true,
+      restType: "short",
+      description: "以附贈動作激勵 60 呎內能聽到或看到你的生物，使其獲得一枚吟遊激勵骰，可用於屬性檢定、攻擊檢定或豁免檢定。"
+    }
+  }
+];
+
+export function parseItemToActionSuggestions(name: string, desc: string = "") {
+  const combined = `${name} ${desc}`;
+  const suggestions: {
+    weaponCategory: "none" | "simple_melee" | "simple_ranged" | "martial_melee" | "martial_ranged";
+    attackType: "melee" | "ranged";
+    weaponStat: "str" | "dex" | "finesse" | "none";
+    damageDice: string;
+    damageType: string;
+    weaponMastery: string;
+    weaponRange: string;
+    flatBonus: number;
+    hasHit: boolean;
+    hasDamage: boolean;
+    targetEffect: "none" | "heal" | "temp_hp" | "damage";
+    notes: string[];
+  } = {
+    weaponCategory: "none",
+    attackType: "melee",
+    weaponStat: "str",
+    damageDice: "",
+    damageType: "none",
+    weaponMastery: "none",
+    weaponRange: "",
+    flatBonus: 0,
+    hasHit: false,
+    hasDamage: false,
+    targetEffect: "none",
+    notes: []
+  };
+
+  if (combined.includes("軍用遠程")) {
+    suggestions.weaponCategory = "martial_ranged";
+    suggestions.attackType = "ranged";
+    suggestions.weaponStat = "dex";
+    suggestions.hasHit = true;
+    suggestions.hasDamage = true;
+    suggestions.notes.push("自動識別為軍用遠程武器");
+  } else if (combined.includes("簡易遠程")) {
+    suggestions.weaponCategory = "simple_ranged";
+    suggestions.attackType = "ranged";
+    suggestions.weaponStat = "dex";
+    suggestions.hasHit = true;
+    suggestions.hasDamage = true;
+    suggestions.notes.push("自動識別為簡易遠程武器");
+  } else if (combined.includes("軍用近戰")) {
+    suggestions.weaponCategory = "martial_melee";
+    suggestions.attackType = "melee";
+    suggestions.weaponStat = "str";
+    suggestions.hasHit = true;
+    suggestions.hasDamage = true;
+    suggestions.notes.push("自動識別為軍用近戰武器");
+  } else if (combined.includes("簡易近戰")) {
+    suggestions.weaponCategory = "simple_melee";
+    suggestions.attackType = "melee";
+    suggestions.weaponStat = "str";
+    suggestions.hasHit = true;
+    suggestions.hasDamage = true;
+    suggestions.notes.push("自動識別為簡易近戰武器");
+  }
+
+  if (combined.includes("靈巧")) {
+    suggestions.weaponStat = "finesse";
+    suggestions.hasHit = true;
+    suggestions.hasDamage = true;
+    suggestions.notes.push("偵測到靈巧特性，自動選取力量與敏捷較高者");
+  }
+
+  const diceMatch = combined.match(/(\d+d\d+)/i);
+  if (diceMatch) {
+    suggestions.damageDice = diceMatch[1].toLowerCase();
+    suggestions.hasDamage = true;
+  }
+
+  const bonusMatch = combined.match(/[＋+](\d+)/);
+  if (bonusMatch) {
+    suggestions.flatBonus = parseInt(bonusMatch[1], 10) || 0;
+  }
+
+  const typeMap: Record<string, string> = {
+    穿刺: "piercing",
+    揮砍: "slashing",
+    劈砍: "slashing",
+    鈍擊: "bludgeoning",
+    火焰: "fire",
+    寒冷: "cold",
+    閃電: "lightning",
+    強酸: "acid",
+    毒素: "poison",
+    死靈: "necrotic",
+    光耀: "radiant",
+    力場: "force",
+    心靈: "psychic",
+    雷鳴: "thunder"
+  };
+  for (const [zh, en] of Object.entries(typeMap)) {
+    if (combined.includes(zh)) {
+      suggestions.damageType = en;
+      suggestions.hasHit = true;
+      suggestions.hasDamage = true;
+      break;
+    }
+  }
+
+  const rangeMatch = combined.match(/(\d+\s*\/\s*\d+\s*呎|\d+\s*呎)/);
+  if (rangeMatch) {
+    suggestions.weaponRange = rangeMatch[1];
+  }
+
+  for (const [mKey, mInfo] of Object.entries(COMBAT_MASTERIES)) {
+    if (mKey === "none") continue;
+    if (
+      combined.includes(`專精：${mInfo.name}`) ||
+      combined.includes(`專精:${mInfo.name}`) ||
+      mInfo.weapons.some(w => name.includes(w))
+    ) {
+      suggestions.weaponMastery = mKey;
+      suggestions.hasHit = true;
+      suggestions.hasDamage = true;
+      suggestions.notes.push(`匹配戰鬥專精：${mInfo.name}`);
+      break;
+    }
+  }
+
+  if (combined.includes("治療") || combined.includes("恢復生命")) {
+    suggestions.targetEffect = "heal";
+    suggestions.hasHit = false;
+    suggestions.hasDamage = true;
+    suggestions.weaponStat = "none";
+    suggestions.notes.push("自動啟用治療多選目標模式");
+  } else if (combined.includes("臨時生命")) {
+    suggestions.targetEffect = "temp_hp";
+    suggestions.hasHit = false;
+    suggestions.hasDamage = true;
+    suggestions.weaponStat = "none";
+    suggestions.notes.push("自動啟用臨時生命目標模式");
+  }
+
+  return suggestions;
+}

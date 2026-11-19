@@ -1,24 +1,96 @@
-// 檔案路徑: src/metadataHelpers/TokenType.ts
-
+// File: src/metadataHelpers/TokenType.ts
 import { Item } from "@owlbear-rodeo/sdk";
 
 export type ActionType = "action" | "bonus_action" | "reaction" | "feature" | "free_action" | "note";
+
+export type BonusTargetType =
+  | "melee_hit"
+  | "ranged_hit"
+  | "all_hit"
+  | "melee_damage"
+  | "ranged_damage"
+  | "all_damage"
+  | "ac"
+  | "initiative"
+  | "darkvision"
+  | "all_saves"
+  | "str_save"
+  | "dex_save"
+  | "con_save"
+  | "int_save"
+  | "wis_save"
+  | "cha_save"
+  | "all_skills"
+  | "skill";
+
+export interface PassiveBonusRule {
+  id: string;
+  target: BonusTargetType;
+  skillKey?: string;
+  value: number;
+  extraDice?: string;
+  grantAdvantage?: boolean;
+}
+
+export interface FormActionEntry {
+  id: string;
+  name: string;
+  hitStat: "str" | "dex" | "finesse" | "int" | "wis" | "cha" | "flat" | "none";
+  flatHit?: number;
+  isProficient?: boolean;
+  addModToDamage?: boolean;
+  damageDice: string;
+  damageBonus?: number;
+  damageType: string;
+  description?: string;
+}
+
+export interface FormSwitchConfig {
+  id?: string;
+  formName?: string;
+  tokenImageUrl?: string;
+  tokenImageData?: any;
+  tokenGridData?: any;
+  tempHp?: number;
+  acMode?: "none" | "override" | "bonus";
+  acValue?: number;
+  darkvision?: number;
+  overrideStr?: number;
+  overrideDex?: number;
+  overrideCon?: number;
+  overrideInt?: number;
+  overrideWis?: number;
+  overrideCha?: number;
+  speedNote?: string;
+  resistances?: string[];
+  vulnerabilities?: string[];
+  extraActions?: FormActionEntry[];
+}
 
 export interface CustomAction {
   id: string;
   name: string;
   type: ActionType;
   tag: string;
+  imageUrl?: string;
+  imageCrop?: { x: number; y: number; scale: number };
   isFavorite?: boolean;
   isWeapon?: boolean;
   hasHit?: boolean;
   hasDamage?: boolean;
   hasRestTracker: boolean;
   restType?: "short" | "long";
+  restMaxMode?: "fixed" | "pb";
+  restMax?: number;
+  restCurrent?: number;
+  rechargeRange?: string;
   restState?: number;
   isRestUsed?: boolean;
   weaponStat: "str" | "dex" | "con" | "int" | "wis" | "cha" | "finesse" | "none";
   attackType?: "melee" | "ranged";
+  weaponCategory?: "none" | "simple_melee" | "simple_ranged" | "martial_melee" | "martial_ranged";
+  weaponMastery?: string;
+  weaponRange?: string;
   isProficient: boolean;
   addModToDamage: boolean;
   damageDice: string;
@@ -26,6 +98,23 @@ export interface CustomAction {
   description: string;
   flatBonus?: number;
   bonusTarget?: "both" | "hit" | "damage";
+  hasSaveDc?: boolean;
+  saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  saveDcMode?: "formula" | "fixed";
+  saveDcAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  saveDcFixed?: number;
+  saveHalfOnSuccess?: boolean;
+  appliedConditions?: string[];
+  targetEffect?: "none" | "heal" | "temp_hp" | "damage";
+  linkedInventoryId?: string;
+  consumeLinkedItem?: boolean;
+  isPassiveActive?: boolean;
+  passiveBonuses?: PassiveBonusRule[];
+  hasFormSwitch?: boolean;
+  isFormActive?: boolean;
+  activeFormId?: string;
+  formConfig?: FormSwitchConfig;
+  formConfigs?: FormSwitchConfig[];
   embersId?: string;
   embersVariants?: Record<string, string>;
 }
@@ -60,6 +149,8 @@ export interface CustomSpell {
   bonusTarget?: "both" | "hit" | "damage";
 }
 
+export type ItemMainType = "gear" | "weapon" | "armor" | "shield" | "consumable" | "magic";
+
 export interface InventoryItem {
   id: string;
   name: string;
@@ -72,6 +163,7 @@ export interface InventoryItem {
   rarity?: string;
   isAttuned?: boolean;
   description?: string;
+  addedAt?: number;
 }
 
 export interface Currency {

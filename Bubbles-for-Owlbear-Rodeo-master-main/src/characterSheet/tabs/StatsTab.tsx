@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { UploadIcon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { rollDice } from "../diceLink";
-import { playClickSound, handleNumberWheel } from "../SheetComponents";
+import { playClickSound, handleNumberWheel, computeActivePassiveBonuses } from "../SheetComponents";
 import { ABILITY_NAMES, SKILL_GROUPS, SKILLS_INFO } from "@/constants/dndSettings";
 import {
   ABILITIES_METADATA_ID,
@@ -35,6 +35,7 @@ export default function StatsTab() {
   const { updateTokenData, updateMultipleTokenData } = useTokenDispatch() as any; // 取得批量更新方法
 
   const rawMetadata = (token.item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+  const passiveTotals = computeActivePassiveBonuses(token.actions || []);
 
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -144,21 +145,32 @@ export default function StatsTab() {
   return (
     <div className="m-0 flex flex-col gap-6">
       <div className="grid grid-cols-6 gap-2">
-        {(Object.keys(ABILITY_NAMES) as Array<keyof typeof ABILITY_NAMES>).map((ab) => (
-          <div key={ab} className="flex flex-col items-center bg-mirage-100/50 dark:bg-mirage-900/40 rounded-2xl p-2 shadow-sm">
-            <span className="text-[10px] font-bold text-mirage-500 mb-0.5">{ABILITY_NAMES[ab]}</span>
-            <button onClick={() => { playClickSound(); rollDice("1d20", getAbilityModifier(token.abilities[ab]), `${ABILITY_NAMES[ab]}檢定`); }} className="text-[17px] font-black text-primary dark:text-primary-dark my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500" title={`進行${ABILITY_NAMES[ab]}檢定`}>
-              {formatModifier(getAbilityModifier(token.abilities[ab]))}
-            </button>
-            <Input readOnly={isReadOnly} type="number" onWheel={handleNumberWheel} className="w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 mt-1 focus:ring-1 focus:ring-primary" value={token.abilities[ab]} onChange={(e) => updateTokenData(ABILITIES_METADATA_ID, { ...token.abilities, [ab]: Number(e.target.value) })} />
-            <div className="flex flex-col items-center gap-0.5 text-xs mt-2 border-t border-mirage-200/50 dark:border-mirage-800/50 w-full pt-1.5 justify-center">
-              <Checkbox disabled={isReadOnly} checked={token.saves[ab]} onCheckedChange={(checked) => { playClickSound(); updateTokenData(SAVES_METADATA_ID, { ...token.saves, [ab]: !!checked }); }} className="w-3.5 h-3.5 rounded-full border-mirage-300 dark:border-mirage-700 data-[state=checked]:bg-primary data-[state=checked]:border-primary" />
-              <button onClick={() => { playClickSound(); rollDice("1d20", getSaveBonus(ab, token.abilities, token.saves, token.level), `${ABILITY_NAMES[ab]}豁免`); }} className="font-bold text-primary dark:text-primary-dark text-xs hover:text-sky-500 hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none cursor-pointer" title={`進行${ABILITY_NAMES[ab]}豁免檢定`}>
-                {formatModifier(getSaveBonus(ab, token.abilities, token.saves, token.level))}
+        {(Object.keys(ABILITY_NAMES) as Array<keyof typeof ABILITY_NAMES>).map((ab) => {
+          const saveExtra = passiveTotals.all_saves + passiveTotals.saves[ab];
+          const totalSave = getSaveBonus(ab, token.abilities, token.saves, token.level) + saveExtra;
+          return (
+            <div key={ab} className="flex flex-col items-center bg-mirage-100/50 dark:bg-mirage-900/40 rounded-2xl p-2 shadow-sm">
+              <span className="text-[10px] font-bold text-mirage-500 mb-0.5">{ABILITY_NAMES[ab]}</span>
+              <button onClick={() => { playClickSound(); rollDice("1d20", getAbilityModifier(token.abilities[ab]), `${ABILITY_NAMES[ab]}檢定`); }} className="text-[17px] font-black text-primary dark:text-primary-dark my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500" title={`進行${ABILITY_NAMES[ab]}檢定`}>
+                {formatModifier(getAbilityModifier(token.abilities[ab]))}
               </button>
+              <Input readOnly={isReadOnly} type="number" onWheel={handleNumberWheel} className="w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 mt-1 focus:ring-1 focus:ring-primary" value={token.abilities[ab]} onChange={(e) => updateTokenData(ABILITIES_METADATA_ID, { ...token.abilities, [ab]: Number(e.target.value) })} />
+              <div className="flex flex-col items-center gap-0.5 text-xs mt-2 border-t border-mirage-200/50 dark:border-mirage-800/50 w-full pt-1.5 justify-center">
+                <Checkbox disabled={isReadOnly} checked={token.saves[ab]} onCheckedChange={(checked) => { playClickSound(); updateTokenData(SAVES_METADATA_ID, { ...token.saves, [ab]: !!checked }); }} className="w-3.5 h-3.5 rounded-full border-mirage-300 dark:border-mirage-700 data-[state=checked]:bg-primary data-[state=checked]:border-primary" />
+                <button
+                  onClick={() => { playClickSound(); rollDice("1d20", totalSave, `${ABILITY_NAMES[ab]}豁免`); }}
+                  className={cn(
+                    "font-bold text-xs hover:text-sky-500 hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none cursor-pointer",
+                    saveExtra !== 0 ? "text-[#bb99ff] font-black" : "text-primary dark:text-primary-dark"
+                  )}
+                  title={`進行${ABILITY_NAMES[ab]}豁免檢定`}
+                >
+                  {formatModifier(totalSave)}
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-3 gap-3">
@@ -170,14 +182,15 @@ export default function StatsTab() {
           const profState = token.skills[passive.key] || 0;
           const mod = getAbilityModifier(token.abilities[passive.ability as keyof typeof token.abilities]);
           const pb = getProficiencyBonus(token.level);
-          const passiveScore = 10 + mod + (profState * pb);
-          
+          const extra = passiveTotals.all_skills + (passiveTotals.skills[passive.key] || 0);
+          const passiveScore = 10 + mod + profState * pb + extra;
+
           return (
             <div key={passive.key} className="flex flex-col items-center justify-center bg-mirage-100/50 dark:bg-mirage-900/40 rounded-xl py-2.5 shadow-sm">
               <span className="text-xs sm:text-sm font-black text-mirage-700 dark:text-mirage-300 flex items-center gap-1 mb-0.5 text-center">
                 <span>{passive.label}</span>
               </span>
-              <span className="text-lg font-bold text-mirage-500 dark:text-mirage-400">
+              <span className={cn("text-lg font-bold", extra !== 0 ? "text-[#bb99ff]" : "text-mirage-500 dark:text-mirage-400")}>
                 {passiveScore}
               </span>
             </div>
@@ -195,30 +208,40 @@ export default function StatsTab() {
                 const profState = token.skills[skillKey] || 0;
                 const mod = getAbilityModifier(token.abilities[group.ability as keyof typeof token.abilities]);
                 const pb = getProficiencyBonus(token.level);
-                const totalBonus = mod + (profState * pb);
+                const skillExtra = passiveTotals.all_skills + (passiveTotals.skills[skillKey] || 0);
+                const totalBonus = mod + profState * pb + skillExtra;
                 const skillInfo = SKILLS_INFO[skillKey];
 
                 return (
-                  <div 
-                    key={skillKey} 
+                  <div
+                    key={skillKey}
                     title={skillInfo.desc}
                     className="flex items-center justify-between py-1.5 px-2 rounded-xl hover:bg-mirage-800/80 transition-colors cursor-pointer group/skillbox"
                     onClick={() => { if (!isReadOnly) { playClickSound(); updateTokenData(SKILLS_METADATA_ID, { ...token.skills, [skillKey]: (profState + 1) % 3 }); } }}
                   >
                     <div className="flex items-center gap-2.5 overflow-hidden">
                       <span className={cn("w-4 h-4 shrink-0 rounded-full flex items-center justify-center text-[10px] font-black border-2 transition-all", profState === 1 ? "bg-sky-500 border-sky-500 text-white shadow-sm scale-110" : profState === 2 ? "bg-amber-400 border-amber-400 text-amber-950 shadow-sm scale-125" : "border-mirage-300 dark:border-mirage-700 bg-transparent text-transparent group-hover/skillbox:border-mirage-500")}>{profState === 1 ? "●" : profState === 2 ? "★" : ""}</span>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", totalBonus, `${skillInfo.name}檢定`); }} 
+                      <button
+                        onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", totalBonus, `${skillInfo.name}檢定`); }}
                         className="text-sm font-bold truncate outline-none transition-colors text-left hover:text-[#bb99ff]"
                       >
                         {skillInfo.name}
                       </button>
                     </div>
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", totalBonus, `${skillInfo.name}檢定`); }} 
-                      className={cn("text-sm font-bold font-mono shrink-0 transition-all outline-none hover:scale-125 hover:-translate-y-0.5 hover:text-[#bb99ff]", profState === 2 ? "text-amber-600 dark:text-amber-400" : profState === 1 ? "text-sky-500" : "opacity-60")}
+                    <button
+                      onClick={(e) => { e.stopPropagation(); playClickSound(); rollDice("1d20", totalBonus, `${skillInfo.name}檢定`); }}
+                      className={cn(
+                        "text-sm font-bold font-mono shrink-0 transition-all outline-none hover:scale-125 hover:-translate-y-0.5 hover:text-[#bb99ff]",
+                        skillExtra !== 0
+                          ? "text-[#bb99ff]"
+                          : profState === 2
+                          ? "text-amber-600 dark:text-amber-400"
+                          : profState === 1
+                          ? "text-sky-500"
+                          : "opacity-60"
+                      )}
                     >
-                      {profState === 0 ? `(${formatModifier(totalBonus)})` : formatModifier(totalBonus)}
+                      {profState === 0 && skillExtra === 0 ? `(${formatModifier(totalBonus)})` : formatModifier(totalBonus)}
                     </button>
                   </div>
                 );
