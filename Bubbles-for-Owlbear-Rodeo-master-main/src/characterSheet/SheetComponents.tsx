@@ -1,17 +1,42 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
+import { createPortal } from "react-dom";
 import OBR from "@owlbear-rodeo/sdk";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TrashIcon, Pencil1Icon, DragHandleDots2Icon, Link2Icon, Cross2Icon } from "@radix-ui/react-icons";
+import {
+  TrashIcon,
+  Pencil1Icon,
+  DragHandleDots2Icon,
+  Link2Icon,
+  Cross2Icon,
+  EyeOpenIcon,
+  EyeClosedIcon
+} from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { rollDice } from "./diceLink";
 import { getAbilityModifier, formatModifier } from "@/dndCalculations";
-import { ALL_ACTION_TYPES, DAMAGE_TYPES, COMBAT_MASTERIES, ABILITY_NAMES, CONDITIONS_2024, WEAPON_CATEGORIES } from "@/constants/dndSettings";
+import {
+  ALL_ACTION_TYPES,
+  DAMAGE_TYPES,
+  COMBAT_MASTERIES,
+  ABILITY_NAMES,
+  CONDITIONS_2024,
+  WEAPON_CATEGORIES,
+  SPELL_SCHOOLS,
+  AOE_SHAPES,
+  SPELL_CASTING_TIME_LABELS
+} from "@/constants/dndSettings";
 import { CroppedImage, LightboxOverlay } from "./ImageCropper";
-import { CustomAction, PassiveBonusRule, FormSwitchConfig } from "@/metadataHelpers/TokenType";
+import {
+  CustomAction,
+  CustomSpell,
+  PassiveBonusRule,
+  FormSwitchConfig,
+  SpellPrepLimitConfig
+} from "@/metadataHelpers/TokenType";
 
 export const HitBadgeIcon = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -90,7 +115,113 @@ export const MorphIcon = ({ className = "size-3" }: { className?: string }) => (
     <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
   </svg>
 );
+export const ImmunityStarIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <circle cx="12" cy="11" r="2.5" />
+  </svg>
+);
 
+export const ConditionBanIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="9" />
+    <line x1="5.6" y1="5.6" x2="18.4" y2="18.4" />
+  </svg>
+);
+
+export const LanguageBubbleIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  </svg>
+);
+
+export const SettingsSliderIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="4" y1="21" x2="4" y2="14" />
+    <line x1="4" y1="10" x2="4" y2="3" />
+    <line x1="12" y1="21" x2="12" y2="12" />
+    <line x1="12" y1="8" x2="12" y2="3" />
+    <line x1="20" y1="21" x2="20" y2="16" />
+    <line x1="20" y1="12" x2="20" y2="3" />
+    <line x1="1" y1="14" x2="7" y2="14" />
+    <line x1="9" y1="8" x2="15" y2="8" />
+    <line x1="17" y1="16" x2="23" y2="16" />
+  </svg>
+);
+
+// Viewport-safe portal tooltip card that never gets clipped by overflow containers
+export function FloatingHoverCard({
+  children,
+  content,
+  className,
+  cardWidth = 230
+}: {
+  children: React.ReactNode;
+  content: React.ReactNode;
+  className?: string;
+  cardWidth?: number;
+}) {
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean }>({
+    top: 0,
+    left: 0,
+    placeAbove: false
+  });
+
+  const updatePosition = () => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pad = 10;
+    const width = Math.min(cardWidth, window.innerWidth - pad * 2);
+
+    let left = rect.left + rect.width / 2 - width / 2;
+    if (left < pad) left = pad;
+    if (left + width > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - width - pad);
+    }
+
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placeAbove = spaceBelow < 170 && rect.top > 170;
+    const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
+
+    setCoords({ top, left, placeAbove });
+  };
+
+  const handleEnter = () => {
+    updatePosition();
+    setVisible(true);
+  };
+
+  return (
+    <div
+      ref={triggerRef}
+      onMouseEnter={handleEnter}
+      onMouseLeave={() => setVisible(false)}
+      className={cn("inline-flex items-center", className)}
+    >
+      {children}
+      {visible &&
+        content &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              width: Math.min(cardWidth, window.innerWidth - 20),
+              transform: coords.placeAbove ? "translateY(-100%)" : "none"
+            }}
+            className="z-[99999] pointer-events-none rounded-2xl bg-[#2d3143] text-gray-100 border border-white/15 shadow-2xl p-3 text-xs leading-relaxed animate-in fade-in duration-100"
+          >
+            {content}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
 // Normalize single legacy formConfig into an array of forms
 export function getActionForms(act: Partial<CustomAction>): FormSwitchConfig[] {
   if (Array.isArray(act.formConfigs) && act.formConfigs.length > 0) {
@@ -130,6 +261,258 @@ export function playLevelUpSound() {
   } catch (e) { }
 }
 
+export function playHealingSound() {
+  try {
+    const audio = new Audio('/healing.mp3');
+    audio.volume = 0.25;
+    audio.play().catch(() => { });
+  } catch (e) { }
+}
+
+export function playChangingSound() {
+  try {
+    const audio = new Audio('/changing.mp3');
+    audio.volume = 0.25;
+    audio.play().catch(() => { });
+  } catch (e) { }
+}
+export function playRememberSound() {
+  try {
+    const audio = new Audio("/remember.mp3");
+    audio.volume = 0.25;
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
+
+export function playRemoveSound() {
+  try {
+    const audio = new Audio("/remove.mp3");
+    audio.volume = 0.25;
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
+export function playRippingSound() {
+  try {
+    const audio = new Audio("/ripping.mp3");
+    audio.volume = 0.25;
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
+export function playFailToCastSound() {
+  try {
+    const audio = new Audio("/failtocast.mp3");
+    audio.volume = 0.28;
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
+
+export function getShortCastingLabel(castingTime?: string): string {
+  const map: Record<string, string> = {
+    action: "主要",
+    bonus_action: "附贈",
+    reaction: "反應",
+    "1 minute": "1分",
+    "10 minutes": "10分",
+    "1 hour": "1時"
+  };
+  return map[castingTime || "action"] || "動作";
+}
+export const WandSparkIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M15 4V2" />
+    <path d="M15 16v-2" />
+    <path d="M8 9h2" />
+    <path d="M20 9h2" />
+    <path d="M17.8 11.8 19 13" />
+    <path d="M15 9h.01" />
+    <path d="M17.8 6.2 19 5" />
+    <path d="m3 21 9-9" />
+    <path d="M12.2 6.2 11 5" />
+  </svg>
+);
+
+export const ConcentrationIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+export const RangeTargetIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="4" />
+  </svg>
+);
+export const BookOpenIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+  </svg>
+);
+
+export const SearchMagnifyIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="11" cy="11" r="7" />
+    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+  </svg>
+);
+
+export const SparklesStarIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+  </svg>
+);
+
+export const LoadoutPresetIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="4" rx="1.5" />
+    <rect x="3" y="10" width="18" height="4" rx="1.5" />
+    <rect x="3" y="16" width="12" height="4" rx="1.5" />
+  </svg>
+);
+
+export interface SpellVisualTheme {
+  id: string;
+  label: string;
+  orb: string;
+  bar: string;
+  text: string;
+  value: string;
+  lightBg: string;
+  lightBorder: string;
+  preparedBorder: string;
+  accentRing: string;
+}
+
+// 10 dual-tone gradient spell themes supporting light and dark modes
+export const SPELL_VISUAL_THEMES: SpellVisualTheme[] = [
+  {
+    id: "default",
+    label: "奧術",
+    orb: "bg-gradient-to-br from-[#bb99ff] to-indigo-500",
+    bar: "bg-gradient-to-b from-[#bb99ff] to-indigo-500",
+    text: "text-purple-600/80 dark:text-[#bb99ff]/90",
+    value: "text-purple-700 dark:text-[#d8c4ff]",
+    lightBg: "bg-gradient-to-br from-[#bb99ff]/10 via-indigo-500/5 to-transparent",
+    lightBorder: "border-[#bb99ff]/35 dark:border-[#bb99ff]/30",
+    preparedBorder: "border-[#bb99ff]/60 dark:border-[#bb99ff]/50 shadow-[0_0_12px_rgba(187,153,255,0.18)]",
+    accentRing: "ring-[#bb99ff]/40"
+  },
+  {
+    id: "int",
+    label: "星辰",
+    orb: "bg-gradient-to-br from-blue-500 to-cyan-400",
+    bar: "bg-gradient-to-b from-blue-500 to-cyan-400",
+    text: "text-blue-600/80 dark:text-sky-300/90",
+    value: "text-blue-700 dark:text-sky-200",
+    lightBg: "bg-gradient-to-br from-blue-500/10 via-cyan-400/5 to-transparent",
+    lightBorder: "border-blue-400/30 dark:border-sky-400/25",
+    preparedBorder: "border-sky-400/60 dark:border-sky-400/45 shadow-[0_0_12px_rgba(56,189,248,0.18)]",
+    accentRing: "ring-sky-400/40"
+  },
+  {
+    id: "wis",
+    label: "聖光",
+    orb: "bg-gradient-to-br from-amber-400 to-yellow-200",
+    bar: "bg-gradient-to-b from-amber-400 to-yellow-300",
+    text: "text-amber-600/85 dark:text-amber-300/90",
+    value: "text-amber-700 dark:text-amber-200",
+    lightBg: "bg-gradient-to-br from-amber-400/15 via-yellow-300/5 to-transparent",
+    lightBorder: "border-amber-400/35 dark:border-amber-400/25",
+    preparedBorder: "border-amber-400/60 dark:border-amber-400/45 shadow-[0_0_12px_rgba(251,191,36,0.18)]",
+    accentRing: "ring-amber-400/40"
+  },
+  {
+    id: "cha",
+    label: "星雲",
+    orb: "bg-gradient-to-br from-fuchsia-500 to-purple-500",
+    bar: "bg-gradient-to-b from-fuchsia-500 to-purple-500",
+    text: "text-fuchsia-600/80 dark:text-fuchsia-300/90",
+    value: "text-fuchsia-700 dark:text-fuchsia-200",
+    lightBg: "bg-gradient-to-br from-fuchsia-500/10 via-purple-500/5 to-transparent",
+    lightBorder: "border-fuchsia-400/35 dark:border-fuchsia-400/25",
+    preparedBorder: "border-fuchsia-400/60 dark:border-fuchsia-400/45 shadow-[0_0_12px_rgba(217,70,239,0.18)]",
+    accentRing: "ring-fuchsia-400/40"
+  },
+  {
+    id: "emerald",
+    label: "森語",
+    orb: "bg-gradient-to-br from-emerald-400 to-teal-500",
+    bar: "bg-gradient-to-b from-emerald-400 to-teal-500",
+    text: "text-emerald-600/80 dark:text-emerald-300/90",
+    value: "text-emerald-700 dark:text-emerald-200",
+    lightBg: "bg-gradient-to-br from-emerald-500/10 via-teal-400/5 to-transparent",
+    lightBorder: "border-emerald-400/35 dark:border-emerald-400/25",
+    preparedBorder: "border-emerald-400/60 dark:border-emerald-400/45 shadow-[0_0_12px_rgba(16,185,129,0.18)]",
+    accentRing: "ring-emerald-400/40"
+  },
+  {
+    id: "red",
+    label: "烈焰",
+    orb: "bg-gradient-to-br from-red-500 to-orange-400",
+    bar: "bg-gradient-to-b from-red-500 to-orange-400",
+    text: "text-red-600/80 dark:text-orange-300/90",
+    value: "text-red-700 dark:text-orange-200",
+    lightBg: "bg-gradient-to-br from-red-500/10 via-orange-400/5 to-transparent",
+    lightBorder: "border-red-400/35 dark:border-orange-400/25",
+    preparedBorder: "border-orange-400/60 dark:border-orange-400/45 shadow-[0_0_12px_rgba(249,115,22,0.18)]",
+    accentRing: "ring-orange-400/40"
+  },
+  {
+    id: "cyan",
+    label: "極光",
+    orb: "bg-gradient-to-br from-cyan-400 to-indigo-400",
+    bar: "bg-gradient-to-b from-cyan-400 to-indigo-400",
+    text: "text-cyan-600/80 dark:text-cyan-300/90",
+    value: "text-cyan-700 dark:text-cyan-200",
+    lightBg: "bg-gradient-to-br from-cyan-400/10 via-indigo-400/5 to-transparent",
+    lightBorder: "border-cyan-400/35 dark:border-cyan-400/25",
+    preparedBorder: "border-cyan-400/60 dark:border-cyan-400/45 shadow-[0_0_12px_rgba(34,211,238,0.18)]",
+    accentRing: "ring-cyan-400/40"
+  },
+  {
+    id: "rose",
+    label: "血月",
+    orb: "bg-gradient-to-br from-rose-500 to-red-700",
+    bar: "bg-gradient-to-b from-rose-500 to-red-700",
+    text: "text-rose-600/80 dark:text-rose-300/90",
+    value: "text-rose-700 dark:text-rose-200",
+    lightBg: "bg-gradient-to-br from-rose-500/15 via-red-700/10 to-transparent",
+    lightBorder: "border-rose-400/35 dark:border-rose-500/30",
+    preparedBorder: "border-rose-400/60 dark:border-rose-400/45 shadow-[0_0_12px_rgba(244,63,94,0.18)]",
+    accentRing: "ring-rose-400/40"
+  },
+  {
+    id: "necro",
+    label: "幽火",
+    orb: "bg-gradient-to-br from-lime-400 to-emerald-600",
+    bar: "bg-gradient-to-b from-lime-400 to-emerald-600",
+    text: "text-lime-600/85 dark:text-lime-300/90",
+    value: "text-lime-700 dark:text-lime-200",
+    lightBg: "bg-gradient-to-br from-lime-400/10 via-emerald-600/5 to-transparent",
+    lightBorder: "border-lime-400/35 dark:border-lime-400/25",
+    preparedBorder: "border-lime-400/60 dark:border-lime-400/45 shadow-[0_0_12px_rgba(163,230,53,0.16)]",
+    accentRing: "ring-lime-400/40"
+  },
+  {
+    id: "void",
+    label: "深淵",
+    orb: "bg-gradient-to-br from-violet-600 to-slate-700",
+    bar: "bg-gradient-to-b from-violet-500 to-slate-600",
+    text: "text-violet-600/85 dark:text-violet-300/90",
+    value: "text-violet-700 dark:text-violet-200",
+    lightBg: "bg-gradient-to-br from-violet-500/15 via-slate-600/10 to-transparent",
+    lightBorder: "border-violet-500/35 dark:border-violet-400/30",
+    preparedBorder: "border-violet-400/60 dark:border-violet-400/50 shadow-[0_0_12px_rgba(139,92,246,0.2)]",
+    accentRing: "ring-violet-400/40"
+  }
+];
+
+export function getSpellVisualTheme(id?: string): SpellVisualTheme {
+  if (id === "orange") return SPELL_VISUAL_THEMES.find(t => t.id === "red") || SPELL_VISUAL_THEMES[0];
+  return SPELL_VISUAL_THEMES.find(t => t.id === id) || SPELL_VISUAL_THEMES[0];
+}
 export const handleNumberWheel = (e: React.WheelEvent<HTMLInputElement>) => { (e.target as HTMLElement).blur(); };
 
 // 依照 2024 D&D 玩家手冊建立的完整容器標準與重量
@@ -357,7 +740,9 @@ export function SmoothSlider({ t, isReadOnly, updateTokenArrayItem }: any) {
 export const getTypeBadge = (type: string) => {
   if (type === "bonus_action") return "bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300";
   if (type === "reaction") return "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300";
-  if (["feature", "record", "free_action", "note"].includes(type)) return "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300";
+  if (type === "feature") return "bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300";
+  if (type === "free_action") return "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300";
+  if (["record", "note"].includes(type)) return "bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300";
   return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300";
 };
 
@@ -386,6 +771,11 @@ export function renderHighlightedMasteryText(text: string): React.ReactNode {
   });
 }
 
+export interface AcBreakdownItem {
+  label: string;
+  detail: string;
+}
+
 export interface PassiveBonusSummary {
   melee_hit: number;
   ranged_hit: number;
@@ -393,17 +783,56 @@ export interface PassiveBonusSummary {
   ranged_damage: number;
   ac: number;
   initiative: number;
+  speedBonus: number;
+  speedSources: AcBreakdownItem[];
+  exhaustionLevel: number;
+  exhaustionD20Penalty: number;
   darkvision: number;
+  blindsight: number;
+  tremorsense: number;
+  truesight: number;
   all_saves: number;
   saves: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
   all_skills: number;
   skills: Record<string, number>;
+  allSkillSources: AcBreakdownItem[];
+  skillSources: Record<string, AcBreakdownItem[]>;
+  advantageTargets: {
+    melee_hit: boolean;
+    ranged_hit: boolean;
+    initiative: boolean;
+    all_saves: boolean;
+    saves: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", boolean>;
+    all_skills: boolean;
+    skills: Record<string, boolean>;
+  };
+  acSources: AcBreakdownItem[];
   activeFormNames: string[];
+  activeImmunities: string[];
   activeResistances: string[];
   activeVulnerabilities: string[];
+  activeConditionImmunities: string[];
 }
 
-export function computeActivePassiveBonuses(actions: CustomAction[] = []): PassiveBonusSummary {
+export interface EffectiveStatsResult {
+  baseAbilities: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
+  effectiveAbilities: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
+  overriddenAbilities: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", boolean>;
+  baseAC: number;
+  effectiveAC: number;
+  acBreakdown: AcBreakdownItem[];
+  activeForm: FormSwitchConfig | null;
+  activeFormActionName: string;
+  passiveTotals: PassiveBonusSummary;
+}
+
+export function computeActivePassiveBonuses(
+  actions: CustomAction[] = [],
+  spells: CustomSpell[] = [],
+  exhaustion: number = 0
+): PassiveBonusSummary {
+  const exhLevel = Math.max(0, Math.min(6, Number(exhaustion) || 0));
+  const exhD20Penalty = exhLevel * 2;
   const totals: PassiveBonusSummary = {
     melee_hit: 0,
     ranged_hit: 0,
@@ -411,14 +840,141 @@ export function computeActivePassiveBonuses(actions: CustomAction[] = []): Passi
     ranged_damage: 0,
     ac: 0,
     initiative: 0,
+    speedBonus: 0,
+    speedSources: [],
+    exhaustionLevel: exhLevel,
+    exhaustionD20Penalty: exhD20Penalty,
     darkvision: 0,
+    blindsight: 0,
+    tremorsense: 0,
+    truesight: 0,
     all_saves: 0,
     saves: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
     all_skills: 0,
     skills: {},
+    allSkillSources: [],
+    skillSources: {},
+    advantageTargets: {
+      melee_hit: false,
+      ranged_hit: false,
+      initiative: false,
+      all_saves: false,
+      saves: { str: false, dex: false, con: false, int: false, wis: false, cha: false },
+      all_skills: false,
+      skills: {}
+    },
+    acSources: [],
     activeFormNames: [],
+    activeImmunities: [],
     activeResistances: [],
-    activeVulnerabilities: []
+    activeVulnerabilities: [],
+    activeConditionImmunities: []
+  };
+
+  const applyBonusRules = (sourceName: string, rules?: PassiveBonusRule[]) => {
+    if (!Array.isArray(rules)) return;
+    rules.forEach((rule: PassiveBonusRule) => {
+      const val = Number(rule.value) || 0;
+      const adv = Boolean(rule.grantAdvantage);
+      switch (rule.target) {
+        case "all_hit":
+          totals.melee_hit += val;
+          totals.ranged_hit += val;
+          if (adv) {
+            totals.advantageTargets.melee_hit = true;
+            totals.advantageTargets.ranged_hit = true;
+          }
+          break;
+        case "all_damage":
+          totals.melee_damage += val;
+          totals.ranged_damage += val;
+          break;
+        case "melee_hit":
+          totals.melee_hit += val;
+          if (adv) totals.advantageTargets.melee_hit = true;
+          break;
+        case "ranged_hit":
+          totals.ranged_hit += val;
+          if (adv) totals.advantageTargets.ranged_hit = true;
+          break;
+        case "melee_damage":
+          totals.melee_damage += val;
+          break;
+        case "ranged_damage":
+          totals.ranged_damage += val;
+          break;
+        case "ac":
+          totals.ac += val;
+          if (val !== 0) {
+            totals.acSources.push({ label: sourceName, detail: formatModifier(val) });
+          }
+          break;
+        case "initiative":
+          totals.initiative += val;
+          if (adv) totals.advantageTargets.initiative = true;
+          break;
+        case "speed":
+          totals.speedBonus += val;
+          if (val !== 0) {
+            totals.speedSources.push({ label: sourceName, detail: `${formatModifier(val)} 呎` });
+          }
+          break;
+        case "darkvision":
+          if (val > totals.darkvision) totals.darkvision = val;
+          break;
+        case "all_saves":
+          totals.all_saves += val;
+          if (adv) totals.advantageTargets.all_saves = true;
+          break;
+        case "str_save":
+          totals.saves.str += val;
+          if (adv) totals.advantageTargets.saves.str = true;
+          break;
+        case "dex_save":
+          totals.saves.dex += val;
+          if (adv) totals.advantageTargets.saves.dex = true;
+          break;
+        case "con_save":
+          totals.saves.con += val;
+          if (adv) totals.advantageTargets.saves.con = true;
+          break;
+        case "int_save":
+          totals.saves.int += val;
+          if (adv) totals.advantageTargets.saves.int = true;
+          break;
+        case "wis_save":
+          totals.saves.wis += val;
+          if (adv) totals.advantageTargets.saves.wis = true;
+          break;
+        case "cha_save":
+          totals.saves.cha += val;
+          if (adv) totals.advantageTargets.saves.cha = true;
+          break;
+        case "all_skills":
+          totals.all_skills += val;
+          if (val !== 0 || adv) {
+            totals.allSkillSources.push({
+              label: sourceName,
+              detail: `${val !== 0 ? formatModifier(val) : ""}${adv ? " 優勢" : ""}`.trim()
+            });
+          }
+          if (adv) totals.advantageTargets.all_skills = true;
+          break;
+        case "skill":
+          if (rule.skillKey) {
+            totals.skills[rule.skillKey] = (totals.skills[rule.skillKey] || 0) + val;
+            if (val !== 0 || adv) {
+              if (!totals.skillSources[rule.skillKey]) totals.skillSources[rule.skillKey] = [];
+              totals.skillSources[rule.skillKey].push({
+                label: sourceName,
+                detail: `${val !== 0 ? formatModifier(val) : ""}${adv ? " 優勢" : ""}`.trim()
+              });
+            }
+            if (adv) totals.advantageTargets.skills[rule.skillKey] = true;
+          }
+          break;
+      }
+    });
   };
 
   actions.forEach(act => {
@@ -431,81 +987,153 @@ export function computeActivePassiveBonuses(actions: CustomAction[] = []): Passi
       if (activeForm.darkvision && activeForm.darkvision > totals.darkvision) {
         totals.darkvision = activeForm.darkvision;
       }
+      if (activeForm.blindsight && activeForm.blindsight > totals.blindsight) {
+        totals.blindsight = activeForm.blindsight;
+      }
+      if (activeForm.tremorsense && activeForm.tremorsense > totals.tremorsense) {
+        totals.tremorsense = activeForm.tremorsense;
+      }
+      if (activeForm.truesight && activeForm.truesight > totals.truesight) {
+        totals.truesight = activeForm.truesight;
+      }
+      (activeForm.immunities || []).forEach(im => {
+        if (!totals.activeImmunities.includes(im)) totals.activeImmunities.push(im);
+      });
       (activeForm.resistances || []).forEach(r => {
         if (!totals.activeResistances.includes(r)) totals.activeResistances.push(r);
       });
       (activeForm.vulnerabilities || []).forEach(v => {
         if (!totals.activeVulnerabilities.includes(v)) totals.activeVulnerabilities.push(v);
       });
+      (activeForm.conditionImmunities || []).forEach(ci => {
+        if (!totals.activeConditionImmunities.includes(ci)) {
+          totals.activeConditionImmunities.push(ci);
+        }
+      });
     }
 
-    if (!Array.isArray(act.passiveBonuses)) return;
-    act.passiveBonuses.forEach((rule: PassiveBonusRule) => {
-      const val = Number(rule.value) || 0;
-      switch (rule.target) {
-        case "all_hit":
-          totals.melee_hit += val;
-          totals.ranged_hit += val;
-          break;
-        case "all_damage":
-          totals.melee_damage += val;
-          totals.ranged_damage += val;
-          break;
-        case "melee_hit":
-          totals.melee_hit += val;
-          break;
-        case "ranged_hit":
-          totals.ranged_hit += val;
-          break;
-        case "melee_damage":
-          totals.melee_damage += val;
-          break;
-        case "ranged_damage":
-          totals.ranged_damage += val;
-          break;
-        case "ac":
-          totals.ac += val;
-          break;
-        case "initiative":
-          totals.initiative += val;
-          break;
-        case "darkvision":
-          if (val > totals.darkvision) totals.darkvision = val;
-          break;
-        case "all_saves":
-          totals.all_saves += val;
-          break;
-        case "str_save":
-          totals.saves.str += val;
-          break;
-        case "dex_save":
-          totals.saves.dex += val;
-          break;
-        case "con_save":
-          totals.saves.con += val;
-          break;
-        case "int_save":
-          totals.saves.int += val;
-          break;
-        case "wis_save":
-          totals.saves.wis += val;
-          break;
-        case "cha_save":
-          totals.saves.cha += val;
-          break;
-        case "all_skills":
-          totals.all_skills += val;
-          break;
-        case "skill":
-          if (rule.skillKey) {
-            totals.skills[rule.skillKey] = (totals.skills[rule.skillKey] || 0) + val;
-          }
-          break;
-      }
-    });
+    applyBonusRules(act.name, act.passiveBonuses);
   });
 
+  // Include active buff or concentrating spells in passive bonuses
+  spells.forEach(sp => {
+    const spellActive = sp.isConcentration ? Boolean(sp.isConcentrating) : Boolean(sp.isBuffActive);
+    if (!spellActive) return;
+    applyBonusRules(sp.name, sp.passiveBonuses);
+  });
+
+  // Apply 2024 exhaustion penalties to all d20 checks, attacks, saves, initiative, and walk speed
+  if (exhLevel > 0) {
+    totals.melee_hit -= exhD20Penalty;
+    totals.ranged_hit -= exhD20Penalty;
+    totals.initiative -= exhD20Penalty;
+    totals.all_saves -= exhD20Penalty;
+    totals.all_skills -= exhD20Penalty;
+    totals.allSkillSources.push({
+      label: `力竭 Lv ${exhLevel}`,
+      detail: `-${exhD20Penalty}`
+    });
+    totals.speedBonus -= exhLevel * 5;
+    totals.speedSources.push({
+      label: `力竭 Lv ${exhLevel}`,
+      detail: `-${exhLevel * 5} 呎`
+    });
+  }
+
   return totals;
+}
+
+export function computeEffectiveStats(
+  baseAbilities: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>,
+  baseAC: number,
+  actions: CustomAction[] = [],
+  spells: CustomSpell[] = [],
+  exhaustion: number = 0
+): EffectiveStatsResult {
+  const passiveTotals = computeActivePassiveBonuses(actions, spells, exhaustion);
+  const safeBase = {
+    str: baseAbilities?.str ?? 10,
+    dex: baseAbilities?.dex ?? 10,
+    con: baseAbilities?.con ?? 10,
+    int: baseAbilities?.int ?? 10,
+    wis: baseAbilities?.wis ?? 10,
+    cha: baseAbilities?.cha ?? 10
+  };
+
+  let activeForm: FormSwitchConfig | null = null;
+  let activeFormActionName = "";
+
+  for (const act of actions) {
+    const found = getActiveFormConfig(act);
+    if (found) {
+      activeForm = found;
+      activeFormActionName = found.formName || act.name;
+      break;
+    }
+  }
+
+  const effectiveAbilities = { ...safeBase };
+  const overriddenAbilities = {
+    str: false,
+    dex: false,
+    con: false,
+    int: false,
+    wis: false,
+    cha: false
+  };
+
+  if (activeForm) {
+    const map: Array<{ key: keyof typeof safeBase; field: keyof FormSwitchConfig }> = [
+      { key: "str", field: "overrideStr" },
+      { key: "dex", field: "overrideDex" },
+      { key: "con", field: "overrideCon" },
+      { key: "int", field: "overrideInt" },
+      { key: "wis", field: "overrideWis" },
+      { key: "cha", field: "overrideCha" }
+    ];
+    map.forEach(({ key, field }) => {
+      const overrideVal = Number(activeForm?.[field]) || 0;
+      if (overrideVal > 0 && overrideVal !== safeBase[key]) {
+        effectiveAbilities[key] = overrideVal;
+        overriddenAbilities[key] = true;
+      }
+    });
+  }
+
+  const acBreakdown: AcBreakdownItem[] = [{ label: "基礎護甲", detail: `${baseAC}` }];
+  let effectiveAC = baseAC;
+
+  if (activeForm && activeForm.acMode === "override" && activeForm.acValue !== undefined) {
+    effectiveAC = Number(activeForm.acValue) || baseAC;
+    acBreakdown.push({
+      label: activeFormActionName,
+      detail: `覆蓋為 ${effectiveAC}`
+    });
+  } else if (activeForm && activeForm.acMode === "bonus" && activeForm.acValue) {
+    const delta = Number(activeForm.acValue) || 0;
+    effectiveAC += delta;
+    acBreakdown.push({
+      label: activeFormActionName,
+      detail: formatModifier(delta)
+    });
+  }
+
+  if (passiveTotals.ac !== 0) {
+    effectiveAC += passiveTotals.ac;
+    acBreakdown.push(...passiveTotals.acSources);
+  }
+
+  return {
+    baseAbilities: safeBase,
+    effectiveAbilities,
+    overriddenAbilities,
+    baseAC,
+    effectiveAC,
+    acBreakdown,
+    activeForm,
+    activeFormActionName,
+    passiveTotals
+  };
 }
 
 export async function openActionWorkshopModal(
@@ -529,6 +1157,556 @@ export async function openActionWorkshopModal(
     fullScreen: false
   });
 }
+export function getSpellCastingBadge(castingTime?: string) {
+  if (castingTime === "bonus_action") return "bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300";
+  if (castingTime === "reaction") return "bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300";
+  if (castingTime === "1 minute" || castingTime === "10 minutes" || castingTime === "1 hour") {
+    return "bg-sky-100 text-sky-800 dark:bg-sky-900/50 dark:text-sky-300";
+  }
+  return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300";
+}
+
+// Compute cantrip tier scaling or higher-level slot upcast dice string
+export function getScaledSpellDice(
+  baseDice: string,
+  spellLevel: number,
+  castLevel: number,
+  charLevel: number,
+  cantripScaling?: boolean,
+  upcastDice?: string
+): string {
+  const raw = (baseDice || "").trim().toLowerCase();
+  if (!raw) return "";
+
+  if (spellLevel === 0 && cantripScaling) {
+    const tierMult = charLevel >= 17 ? 4 : charLevel >= 11 ? 3 : charLevel >= 5 ? 2 : 1;
+    if (tierMult === 1) return raw;
+    const m = raw.match(/^(\d*)d(\d+)(.*)$/);
+    if (m) {
+      const baseCount = m[1] ? parseInt(m[1], 10) : 1;
+      return `${baseCount * tierMult}d${m[2]}${m[3] || ""}`;
+    }
+    return raw;
+  }
+
+  const extraLevels = Math.max(0, castLevel - spellLevel);
+  if (extraLevels > 0 && upcastDice && upcastDice.trim()) {
+    const upRaw = upcastDice.trim().toLowerCase();
+    const baseMatch = raw.match(/^(\d*)d(\d+)$/);
+    const upMatch = upRaw.match(/^(\d*)d(\d+)$/);
+    if (baseMatch && upMatch && baseMatch[2] === upMatch[2]) {
+      const bCount = baseMatch[1] ? parseInt(baseMatch[1], 10) : 1;
+      const uCount = upMatch[1] ? parseInt(upMatch[1], 10) : 1;
+      return `${bCount + uCount * extraLevels}d${baseMatch[2]}`;
+    }
+    if (upMatch) {
+      const uCount = upMatch[1] ? parseInt(upMatch[1], 10) : 1;
+      return `${raw}+${uCount * extraLevels}d${upMatch[2]}`;
+    }
+    return `${raw}+${upRaw}`;
+  }
+
+  return raw;
+}
+
+// Compute prepared spell quota including temporary bonus slots from magic items
+export function computePreparedSpellLimit(
+  config: SpellPrepLimitConfig | undefined,
+  charLevel: number,
+  spellcastingMod: number
+): number {
+  if (!config) return 0;
+  let base = 0;
+  if (config.mode === "level_plus_mod") {
+    base = Math.max(1, (charLevel || 1) + spellcastingMod);
+  } else if (config.mode === "half_level_plus_mod") {
+    base = Math.max(1, Math.floor((charLevel || 1) / 2) + spellcastingMod);
+  } else {
+    base = Math.max(0, Number(config.customMax) || 0);
+  }
+  if (base === 0) return 0;
+  return Math.max(1, base + (Number(config.bonusMax) || 0));
+}
+
+export async function openSpellbookModal(tokenId: string) {
+  playClickSound();
+  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const modalUrl = new URL(window.location.href);
+  modalUrl.search = "";
+  modalUrl.searchParams.set("spellbookTokenId", tokenId);
+
+  await OBR.modal.open({
+    id: "com.yourname.character-sheet-extension/spellbook-modal",
+    url: `${modalUrl.pathname}${modalUrl.search}`,
+    width: Math.min(1120, Math.max(760, Math.floor(vw * 0.92))),
+    height: Math.min(720, Math.max(500, Math.floor(vh * 0.88))),
+    fullScreen: false
+  });
+}
+// Read full items by merging base id stubs with isolated flat keys
+export function readShardedMetadataArray<T extends { id: string }>(
+  metadata: Record<string, any>,
+  storageKey: string
+): T[] {
+  const rawArr = Array.isArray(metadata[storageKey]) ? (metadata[storageKey] as any[]) : [];
+  const seen = new Set<string>();
+  const result: T[] = [];
+  for (const entry of rawArr) {
+    if (!entry || !entry.id || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    const flat = metadata[`${storageKey}_${entry.id}`];
+    result.push(flat ? { ...entry, ...flat } : entry);
+  }
+  return result;
+}
+
+// Write full items into isolated flat keys and keep only id stubs in the main array to stay under 16 kB
+export function saveCompactMetadataArray<T extends { id: string }>(
+  metadata: Record<string, any>,
+  storageKey: string,
+  items: T[]
+) {
+  const nextIds = new Set(items.map(x => x.id));
+  const prefix = `${storageKey}_`;
+  for (const key of Object.keys(metadata)) {
+    if (key.startsWith(prefix)) {
+      const existingId = key.slice(prefix.length);
+      if (!nextIds.has(existingId)) {
+        delete metadata[key];
+      }
+    }
+  }
+  const stubs: Array<{ id: string }> = [];
+  for (const entry of items) {
+    metadata[`${storageKey}_${entry.id}`] = entry;
+    stubs.push({ id: entry.id });
+  }
+  metadata[storageKey] = stubs;
+}
+
+// Upsert a single item while keeping the main metadata key compact
+export function upsertCompactMetadataItem<T extends { id: string }>(
+  metadata: Record<string, any>,
+  storageKey: string,
+  itemToSave: T
+) {
+  const fullList = readShardedMetadataArray<T>(metadata, storageKey);
+  const idx = fullList.findIndex(x => x.id === itemToSave.id);
+  if (idx !== -1) fullList[idx] = itemToSave;
+  else fullList.push(itemToSave);
+  saveCompactMetadataArray(metadata, storageKey, fullList);
+}
+
+// Remove a single item and clean up its flat key
+export function removeCompactMetadataItem<T extends { id: string }>(
+  metadata: Record<string, any>,
+  storageKey: string,
+  targetId: string
+) {
+  const fullList = readShardedMetadataArray<T>(metadata, storageKey).filter(x => x.id !== targetId);
+  saveCompactMetadataArray(metadata, storageKey, fullList);
+}
+export async function openJournalModal(tokenId: string, cardId?: string) {
+  playClickSound();
+  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const modalUrl = new URL(window.location.href);
+  modalUrl.search = "";
+  modalUrl.searchParams.set("journalTokenId", tokenId);
+  if (cardId) modalUrl.searchParams.set("cardId", cardId);
+
+  await OBR.modal.open({
+    id: "com.yourname.character-sheet-extension/journal-modal",
+    url: `${modalUrl.pathname}${modalUrl.search}`,
+    width: Math.min(1040, Math.max(720, Math.floor(vw * 0.88))),
+    height: Math.min(680, Math.max(480, Math.floor(vh * 0.85))),
+    fullScreen: false
+  });
+}
+
+export const JournalBookIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+    <line x1="8" y1="7" x2="16" y2="7" />
+    <line x1="8" y1="11" x2="14" y2="11" />
+  </svg>
+);
+
+export const PinTackIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 17v5" />
+    <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+  </svg>
+);
+
+export const ExhaustionFlameIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 2v4" />
+    <path d="m16.2 7.8 2.9-2.9" />
+    <path d="M18 12h4" />
+    <path d="m16.2 16.2 2.9 2.9" />
+    <path d="M12 18v4" />
+    <path d="m4.9 19.1 2.9-2.9" />
+    <path d="M2 12h4" />
+    <path d="m4.9 4.9 2.9 2.9" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+export const RestCampfireIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+    <line x1="4" y1="21" x2="20" y2="21" />
+  </svg>
+);
+
+export const RestMoonIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+  </svg>
+);
+
+export const DiceD20Icon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2" />
+    <polyline points="3 7 12 12 21 7" />
+    <line x1="12" y1="22" x2="12" y2="12" />
+  </svg>
+);
+
+export const SparkIdeaIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 18h6" />
+    <path d="M10 22h4" />
+    <path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z" />
+  </svg>
+);
+// Merge unified spells with any legacy spellbook entries without losing data
+export function getUnifiedSpells(tokenSpells: CustomSpell[] = [], legacySpellbook: CustomSpell[] = []): CustomSpell[] {
+  const result: CustomSpell[] = [];
+  const seenNames = new Set<string>();
+  const seenIds = new Set<string>();
+
+  tokenSpells.forEach(sp => {
+    seenIds.add(sp.id);
+    seenNames.add(sp.name);
+    result.push({
+      ...sp,
+      preparedState: sp.preparedState || "prepared"
+    });
+  });
+
+  legacySpellbook.forEach(sb => {
+    if (seenIds.has(sb.id) || seenNames.has(sb.name)) return;
+    seenIds.add(sb.id);
+    seenNames.add(sb.name);
+    result.push({
+      ...sb,
+      preparedState: sb.preparedState || "unprepared"
+    });
+  });
+
+  return result;
+}
+
+export async function openSpellWorkshopModal(
+  tokenId: string,
+  options: { spellId?: string; defaultLevel?: number; mode?: "manage" | "backpack" } = {}
+) {
+  playClickSound();
+  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const modalUrl = new URL(window.location.href);
+  modalUrl.search = "";
+  modalUrl.searchParams.set("spellWorkshopTokenId", tokenId);
+  if (options.spellId) modalUrl.searchParams.set("spellId", options.spellId);
+  if (options.defaultLevel !== undefined) {
+    modalUrl.searchParams.set("defaultLevel", String(options.defaultLevel));
+  }
+  if (options.mode) modalUrl.searchParams.set("mode", options.mode);
+
+  await OBR.modal.open({
+    id: "com.yourname.character-sheet-extension/spell-workshop",
+    url: `${modalUrl.pathname}${modalUrl.search}`,
+    width: Math.min(1120, Math.max(760, Math.floor(vw * 0.92))),
+    height: Math.min(720, Math.max(500, Math.floor(vh * 0.88))),
+    fullScreen: false
+  });
+}
+
+// Shared spell detail body used by both sidebar detail modal and Spell Workshop preview
+export function SpellDetailContent({
+  spell,
+  charLevel,
+  profBonus,
+  tokenAbilities,
+  defaultSpellStat,
+  onClose,
+  onOpenLightbox,
+  isPreview = false
+}: {
+  spell: CustomSpell;
+  charLevel: number;
+  profBonus: number;
+  tokenAbilities: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
+  defaultSpellStat: "none" | "int" | "wis" | "cha";
+  onClose?: () => void;
+  onOpenLightbox?: () => void;
+  isPreview?: boolean;
+}) {
+  const showHit = spell.hasHit ?? spell.hasRoll ?? false;
+  const showDamage = spell.hasDamage ?? spell.hasRoll ?? false;
+
+  const effectiveStatKey =
+    spell.rollStat && spell.rollStat !== "default"
+      ? spell.rollStat
+      : defaultSpellStat !== "none"
+      ? defaultSpellStat
+      : "none";
+  const statMod =
+    effectiveStatKey !== "none" ? getAbilityModifier(tokenAbilities[effectiveStatKey] || 10) : 0;
+
+  const isBothOrHit = !spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "hit";
+  const isBothOrDmg = !spell.bonusTarget || spell.bonusTarget === "both" || spell.bonusTarget === "damage";
+
+  const totalHit =
+    (effectiveStatKey === "none" ? 0 : statMod) +
+    (spell.isProficient !== false ? profBonus : 0) +
+    (isBothOrHit ? Number(spell.flatBonus || 0) : 0);
+
+  const dmgFlat =
+    (effectiveStatKey === "none" || !spell.addModToDamage ? 0 : statMod) +
+    (isBothOrDmg ? Number(spell.flatBonus || 0) : 0);
+
+  const scaledDice = getScaledSpellDice(
+    spell.damageDice || "",
+    spell.level || 0,
+    spell.level || 0,
+    charLevel,
+    spell.cantripScaling,
+    spell.upcastDice
+  );
+  const damageLabel = `${scaledDice}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
+  const saveDc = 8 + profBonus + statMod;
+
+  const compParts: string[] = [];
+  if (spell.hasVerbal) compParts.push("聲音");
+  if (spell.hasSomatic) compParts.push("手勢");
+  if (spell.materials) compParts.push(`材料：${spell.materials}`);
+
+  return (
+    <div className="w-full flex flex-col rounded-2xl bg-[#2d3143] text-[#f3f4f6] border border-white/15 shadow-2xl overflow-hidden">
+      {spell.imageUrl && (
+        <CroppedImage
+          src={spell.imageUrl}
+          alt={spell.name}
+          crop={spell.imageCrop}
+          onClick={
+            !isPreview && onOpenLightbox
+              ? () => {
+                  playClickSound();
+                  onOpenLightbox();
+                }
+              : undefined
+          }
+          containerClassName="w-full h-36 bg-[#1e2235] border-b border-white/10 shrink-0"
+        />
+      )}
+
+      <div className="p-4 sm:p-5 overflow-y-auto editor-scrollbar flex-1">
+        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5 mb-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-gray-400 mb-0.5">
+              <span>{spell.level === 0 ? "戲法" : `${spell.level} 環法術`}</span>
+              {spell.school && spell.school !== "none" && (
+                <>
+                  <span>•</span>
+                  <span className="text-[#bb99ff]">{SPELL_SCHOOLS[spell.school] || spell.school}</span>
+                </>
+              )}
+              {spell.castingTime && (
+                <>
+                  <span>•</span>
+                  <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getSpellCastingBadge(spell.castingTime))}>
+                    {SPELL_CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
+                  </span>
+                </>
+              )}
+            </div>
+            <h3 className="text-xl font-black text-white break-words">
+              {spell.name || "未命名法術"}
+            </h3>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 text-gray-400 hover:text-white outline-none shrink-0"
+            >
+              <Cross2Icon className="size-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Core Metadata Grid */}
+        <div className="grid grid-cols-2 gap-1.5 mb-3 p-2.5 rounded-xl bg-[#222639] border border-white/10 text-[11px] font-bold">
+          <div className="flex items-center justify-between gap-1 px-1">
+            <span className="text-gray-400">距離</span>
+            <span className="text-emerald-300 truncate">{spell.range || "未設定"}</span>
+          </div>
+          <div className="flex items-center justify-between gap-1 px-1">
+            <span className="text-gray-400">持續</span>
+            <span className="text-sky-300 truncate">
+              {spell.isConcentration ? "專注・" : ""}
+              {({
+                instantaneous: "瞬間",
+                "1 minute": "1 分鐘",
+                "10 minutes": "10 分鐘",
+                "1 hour": "1 小時",
+                "8 hours": "8 小時",
+                "24 hours": "24 小時"
+              } as Record<string, string>)[spell.duration || ""] || spell.duration || "瞬間"}
+            </span>
+          </div>
+          {spell.areaShape && spell.areaShape !== "none" && (
+            <div className="flex items-center justify-between gap-1 px-1">
+              <span className="text-gray-400">範圍</span>
+              <span className="text-amber-300 truncate">
+                {AOE_SHAPES[spell.areaShape]} {spell.areaSize || ""}
+              </span>
+            </div>
+          )}
+          {compParts.length > 0 && (
+            <div className="col-span-2 flex items-start justify-between gap-2 px-1 pt-1 border-t border-white/5">
+              <span className="text-gray-400 shrink-0">要素</span>
+              <span className="text-gray-200 text-right break-words">{compParts.join("、")}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Combat, Healing, Save DC & Conditions */}
+        {(showHit ||
+          showDamage ||
+          spell.hasSaveDc ||
+          spell.isRitual ||
+          (spell.appliedConditions && spell.appliedConditions.length > 0)) && (
+          <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            {showHit &&
+              (spell.level === 0 && !isPreview ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
+                  }}
+                  className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
+                >
+                  <HitBadgeIcon />
+                  <span>{formatModifier(totalHit)}</span>
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 bg-sky-500/15 text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/30">
+                  <HitBadgeIcon />
+                  <span>{formatModifier(totalHit)}</span>
+                </span>
+              ))}
+
+            {showDamage &&
+              damageLabel &&
+              (spell.level === 0 && !isPreview ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    rollDice(
+                      scaledDice || "1d6",
+                      dmgFlat,
+                      spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
+                    );
+                  }}
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border hover:brightness-110 outline-none",
+                    spell.isHealing
+                      ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
+                      : "bg-rose-500/20 text-rose-200 border-rose-400/40"
+                  )}
+                >
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  <span>{damageLabel}</span>
+                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+                    <span className="opacity-90 font-bold">
+                      {DAMAGE_TYPES[spell.damageType] || spell.damageType}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border",
+                    spell.isHealing
+                      ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/30"
+                      : "bg-rose-500/15 text-rose-200 border-rose-400/30"
+                  )}
+                >
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  <span>{damageLabel}</span>
+                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+                    <span className="opacity-90 font-bold">
+                      {DAMAGE_TYPES[spell.damageType] || spell.damageType}
+                    </span>
+                  )}
+                </span>
+              ))}
+
+            {spell.hasSaveDc && (
+              <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] border border-[#bb99ff]/40 text-xs font-black">
+                DC {saveDc} {ABILITY_NAMES[(spell.saveAbility || "dex") as keyof typeof ABILITY_NAMES]}
+                {spell.saveHalfOnSuccess ? " 半傷" : " 無效"}
+              </span>
+            )}
+
+            {spell.isRitual && (
+              <span className="px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-xs font-black">
+                儀式
+              </span>
+            )}
+
+            {(spell.appliedConditions || []).map(cid => (
+              <span
+                key={cid}
+                className="px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/40 text-xs font-black"
+              >
+                {CONDITIONS_2024[cid] || cid}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Upcast / Cantrip Scaling Highlight */}
+        {((spell.level === 0 && spell.cantripScaling) || spell.upcastDice || spell.upcastNote) && (
+          <div className="mb-3 p-3 rounded-xl bg-[#222639] border border-[#bb99ff]/30 text-xs leading-relaxed">
+            <div className="font-black text-[#bb99ff] mb-0.5">
+              {spell.level === 0 ? "戲法等級成長" : "升環施法強化"}
+            </div>
+            {spell.level === 0 && spell.cantripScaling && (
+              <div className="text-gray-200">
+                隨角色等級於 5、11、17 級自動增加骰數，目前生效為 {scaledDice || spell.damageDice}。
+              </div>
+            )}
+            {spell.level > 0 && (
+              <div className="text-gray-200">
+                {spell.upcastDice ? `每使用高一環法術位額外增加 ${spell.upcastDice}。` : ""}
+                {spell.upcastNote ? ` ${spell.upcastNote}` : ""}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="text-[15px] leading-relaxed whitespace-pre-wrap break-words text-gray-100">
+          {spell.description || "尚無詳細說明。"}
+        </div>
+      </div>
+    </div>
+  );
+}
 // Shared detail modal body reused by both sidebar modal and workshop modal preview
 export function ActionDetailContent({
   act,
@@ -537,7 +1715,6 @@ export function ActionDetailContent({
   passiveTotals,
   onClose,
   onOpenLightbox,
-  onTriggerTargetEffect,
   isPreview = false
 }: {
   act: CustomAction;
@@ -546,7 +1723,6 @@ export function ActionDetailContent({
   passiveTotals?: PassiveBonusSummary;
   onClose?: () => void;
   onOpenLightbox?: () => void;
-  onTriggerTargetEffect?: (act: CustomAction, dmgFlat: number) => void;
   isPreview?: boolean;
 }) {
   const showHit = act.hasHit ?? act.isWeapon;
@@ -588,7 +1764,7 @@ export function ActionDetailContent({
   const dmgFlat =
     (act.weaponStat === "none" || act.addModToDamage === false ? 0 : mod) +
     (isBothOrDmg ? Number(act.flatBonus || 0) : 0) +
-    (act.targetEffect === "heal" || act.targetEffect === "temp_hp" ? 0 : passiveDmgBonus);
+    passiveDmgBonus;
   const damageLabel = `${act.damageDice || "1d6"}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
 
   const masteryInfo = act.weaponMastery ? COMBAT_MASTERIES[act.weaponMastery] : null;
@@ -613,7 +1789,6 @@ export function ActionDetailContent({
           src={act.imageUrl}
           alt={act.name}
           crop={act.imageCrop}
-          title={isPreview ? undefined : "點擊檢視完整圖片"}
           onClick={
             !isPreview && onOpenLightbox
               ? () => {
@@ -657,7 +1832,6 @@ export function ActionDetailContent({
           )}
         </div>
 
-        {/* Combat, Save DC & Pure Condition Pills (No Heavy Dark Container Box) */}
         {(showHit ||
           showDamage ||
           (act.hasSaveDc && computedSaveDc > 0) ||
@@ -685,42 +1859,23 @@ export function ActionDetailContent({
                 onClick={() => {
                   playClickSound();
                   rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
-                  if (act.targetEffect && act.targetEffect !== "none" && onTriggerTargetEffect) {
-                    onTriggerTargetEffect(act, dmgFlat);
-                  }
                 }}
-                className={cn(
-                  "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border hover:brightness-110 outline-none",
-                  act.targetEffect === "heal"
-                    ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
-                    : act.targetEffect === "temp_hp"
-                    ? "bg-amber-500/20 text-amber-200 border-amber-400/40"
-                    : "bg-rose-500/20 text-rose-200 border-rose-400/40"
-                )}
+                className="inline-flex items-center gap-1 bg-rose-500/20 text-rose-200 px-2.5 py-1 rounded-full text-xs font-black border border-rose-400/40 hover:brightness-110 outline-none"
               >
-                {act.targetEffect === "heal" ? (
-                  <HealBadgeIcon />
-                ) : act.targetEffect === "temp_hp" ? (
-                  <ShieldBadgeIcon />
-                ) : (
-                  <DamageBadgeIcon />
-                )}
+                <DamageBadgeIcon />
                 <span>{damageLabel}</span>
-                {act.damageType &&
-                  act.damageType !== "none" &&
-                  act.targetEffect !== "heal" &&
-                  act.targetEffect !== "temp_hp" && (
-                    <span className="opacity-90 font-bold">
-                      {DAMAGE_TYPES[act.damageType] || act.damageType}
-                    </span>
-                  )}
+                {act.damageType && act.damageType !== "none" && (
+                  <span className="opacity-90 font-bold">
+                    {DAMAGE_TYPES[act.damageType] || act.damageType}
+                  </span>
+                )}
               </button>
             )}
 
             {act.hasSaveDc && computedSaveDc > 0 && (
               <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] border border-[#bb99ff]/40 text-xs font-black">
                 DC {computedSaveDc} {ABILITY_NAMES[act.saveAbility || "dex"]}
-                {act.saveHalfOnSuccess ? " 半傷" : ""}
+                {act.saveHalfOnSuccess ? " 半傷" : " 無效"}
               </span>
             )}
 
@@ -735,7 +1890,6 @@ export function ActionDetailContent({
           </div>
         )}
 
-        {/* Enlarged Combat Mastery Rule Box with Semantic Colors */}
         {masteryInfo && masteryInfo.id !== "none" && (
           <div className="mb-3.5 p-3.5 rounded-xl bg-[#222639] border border-amber-400/35 leading-relaxed">
             <div className="flex items-center justify-between font-black text-amber-400 text-[15px] mb-1">
@@ -768,12 +1922,13 @@ export const SortableActionItem = React.memo(function SortableActionItem({
   onEdit,
   onDelete,
   onUpdate,
-  onTriggerTargetEffect,
+  onToggleHidden,
   onToggleFormSwitch,
   passiveTotals,
   profBonus,
   tokenAbilities,
   isReadOnly,
+  role,
   viewMode
 }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: act.id });
@@ -814,6 +1969,11 @@ export const SortableActionItem = React.memo(function SortableActionItem({
       ? passiveTotals.ranged_damage
       : passiveTotals.melee_damage
     : 0;
+  const hitHasAdvantage = passiveTotals
+    ? isRanged
+      ? passiveTotals.advantageTargets?.ranged_hit
+      : passiveTotals.advantageTargets?.melee_hit
+    : false;
 
   let toHitLabel = "";
   let damageLabel = "";
@@ -834,7 +1994,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({
     dmgFlat =
       (act.weaponStat === "none" || !addModToDmg ? 0 : mod) +
       (isBothOrDmg ? Number(act.flatBonus || 0) : 0) +
-      (act.targetEffect === "heal" || act.targetEffect === "temp_hp" ? 0 : passiveDmgBonus);
+      passiveDmgBonus;
     damageLabel = `${act.damageDice || ""}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
   }
 
@@ -863,6 +2023,8 @@ export const SortableActionItem = React.memo(function SortableActionItem({
       : maxCharges;
 
   const extraFormActions = activeForm?.extraActions || [];
+  const isHiddenCard = Boolean(act.isHidden);
+  const isDepleted = Boolean(act.hasRestTracker && currentCharges <= 0);
 
   return (
     <>
@@ -877,19 +2039,28 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           }
         }}
         className={cn(
-          "relative bg-white dark:bg-mirage-900/50 border rounded-2xl shadow-sm flex flex-col overflow-hidden cursor-pointer select-none",
+          "relative border rounded-2xl shadow-sm flex flex-col overflow-hidden cursor-pointer select-none",
+          isDepleted
+            ? "bg-mirage-100/50 dark:bg-mirage-950/75"
+            : "bg-white dark:bg-mirage-900/50",
           isExpandedActiveForm && isGrid && "col-span-2",
+          isHiddenCard && "opacity-55 border-dashed",
           isDragging
             ? "border-[#bb99ff] ring-2 ring-[#bb99ff] shadow-[0_0_18px_rgba(187,153,255,0.45)] opacity-95"
             : isExpandedActiveForm
             ? "border-[#bb99ff] shadow-[0_0_12px_rgba(187,153,255,0.28)] transition-colors"
+            : isDepleted
+            ? "border-mirage-200/40 dark:border-mirage-800/40 transition-colors"
             : "border-mirage-200/70 dark:border-mirage-800/60 hover:border-mirage-300 dark:hover:border-mirage-700 transition-colors",
           isGrid && !isExpandedActiveForm ? "h-full" : ""
         )}
       >
-        {/* Layer 1: Full-Width Title Header */}
+        {/* Layer 1: Full-width title header */}
         <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5 relative group/header">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <div className={cn("flex items-center gap-1.5 min-w-0 flex-1 transition-opacity", isDepleted && "opacity-40 grayscale")}>
+            {isHiddenCard && (
+              <EyeClosedIcon className="size-3.5 text-mirage-400 shrink-0" />
+            )}
             <span className="font-bold text-[17px] text-mirage-900 dark:text-mirage-50 truncate">
               {act.name}
             </span>
@@ -900,7 +2071,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({
             )}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0 group-hover/header:opacity-0 transition-opacity">
+          <div className={cn("flex items-center gap-1 shrink-0 group-hover/header:opacity-0 transition-opacity", isDepleted && "opacity-40 grayscale")}>
             {act.type !== "note" && (
               <span className={cn("text-[11px] px-2 py-0.5 rounded-full font-bold", getTypeBadge(act.type))}>
                 {ALL_ACTION_TYPES[act.type] || act.type}
@@ -914,13 +2085,28 @@ export const SortableActionItem = React.memo(function SortableActionItem({
               onClick={e => e.stopPropagation()}
               className="absolute right-2 top-2 flex gap-1 shrink-0 opacity-0 group-hover/header:opacity-100 transition-opacity bg-white/95 dark:bg-[#1e2235]/95 backdrop-blur-sm px-1.5 py-0.5 rounded-full shadow-md z-10 border border-mirage-200 dark:border-white/15"
             >
+              {role === "GM" && onToggleHidden && (
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    onToggleHidden(act);
+                  }}
+                  aria-label={isHiddenCard ? "對玩家顯示" : "對玩家隱藏"}
+                  className={cn(
+                    "p-1 outline-none transition-colors",
+                    isHiddenCard ? "text-amber-400 hover:text-emerald-400" : "text-emerald-400 hover:text-mirage-400"
+                  )}
+                >
+                  {isHiddenCard ? <EyeClosedIcon className="size-3.5" /> : <EyeOpenIcon className="size-3.5" />}
+                </button>
+              )}
               <button
                 onClick={() => {
                   playClickSound();
                   onEdit(act);
                 }}
+                aria-label="編輯"
                 className="p-1 text-mirage-400 hover:text-primary outline-none"
-                title="編輯"
               >
                 <Pencil1Icon className="size-3.5" />
               </button>
@@ -934,8 +2120,8 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                     setTimeout(() => setConfirmDelete(false), 3000);
                   }
                 }}
+                aria-label="刪除"
                 className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
-                title="刪除"
               >
                 {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
               </button>
@@ -943,11 +2129,14 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           )}
         </div>
 
-        {/* Layer 2: Full-Width Iconified Combat Capsules */}
+        {/* Layer 2: Full-width iconified combat capsules */}
         {(showHit || showDamage || act.hasSaveDc || (masteryInfo && masteryInfo.id !== "none") || act.hasFormSwitch || hasPassives) && (
           <div
             onPointerDown={e => e.stopPropagation()}
-            className="px-3 pb-2 flex flex-wrap gap-1.5 items-center"
+            className={cn(
+              "px-3 pb-2 flex flex-wrap gap-1.5 items-center transition-opacity",
+              isDepleted && "opacity-35 grayscale"
+            )}
           >
             {showHit && (
               <button
@@ -960,6 +2149,9 @@ export const SortableActionItem = React.memo(function SortableActionItem({
               >
                 <HitBadgeIcon />
                 <span>{toHitLabel}</span>
+                {hitHasAdvantage && (
+                  <span className="text-[10px] text-emerald-400 font-black">優</span>
+                )}
               </button>
             )}
 
@@ -969,41 +2161,22 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                   e.stopPropagation();
                   playClickSound();
                   rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
-                  if (act.targetEffect && act.targetEffect !== "none" && onTriggerTargetEffect) {
-                    onTriggerTargetEffect(act, dmgFlat);
-                  }
                 }}
-                className={cn(
-                  "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border cursor-pointer shadow-sm transition-transform hover:-translate-y-0.5 hover:brightness-110 outline-none",
-                  act.targetEffect === "heal"
-                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-400/40"
-                    : act.targetEffect === "temp_hp"
-                    ? "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-400/40"
-                    : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40"
-                )}
+                className="inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-rose-300 dark:border-rose-400/40 cursor-pointer shadow-sm transition-transform hover:-translate-y-0.5 hover:brightness-110 outline-none"
               >
-                {act.targetEffect === "heal" ? (
-                  <HealBadgeIcon />
-                ) : act.targetEffect === "temp_hp" ? (
-                  <ShieldBadgeIcon />
-                ) : (
-                  <DamageBadgeIcon />
-                )}
+                <DamageBadgeIcon />
                 <span>{damageLabel}</span>
-                {act.damageType &&
-                  act.damageType !== "none" &&
-                  act.targetEffect !== "heal" &&
-                  act.targetEffect !== "temp_hp" && (
-                    <span className="opacity-85 font-bold">
-                      {DAMAGE_TYPES[act.damageType] || act.damageType}
-                    </span>
-                  )}
+                {act.damageType && act.damageType !== "none" && (
+                  <span className="opacity-85 font-bold">
+                    {DAMAGE_TYPES[act.damageType] || act.damageType}
+                  </span>
+                )}
               </button>
             )}
 
             {act.hasSaveDc && computedSaveDc > 0 && (
               <span className="bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-200 px-2.5 py-0.5 rounded-full text-[11px] font-black border border-violet-300 dark:border-violet-400/40">
-                DC {computedSaveDc} {ABILITY_NAMES[act.saveAbility || "dex"]}
+                DC {computedSaveDc} {ABILITY_NAMES[(act.saveAbility || "dex") as keyof typeof ABILITY_NAMES]}
               </span>
             )}
 
@@ -1053,9 +2226,15 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           </div>
         )}
 
-        {/* Layer 3: Side-by-Side Non-Clickable Thumbnail + Description */}
+        {/* Layer 3: Side-by-side non-clickable thumbnail and description */}
         {(act.imageUrl || act.description) && (
-          <div className={cn("px-3 pb-3 flex items-start gap-2.5 flex-grow", act.hasRestTracker && !isExpandedActiveForm && "pb-9")}>
+          <div
+            className={cn(
+              "px-3 pb-3 flex items-start gap-2.5 flex-grow transition-opacity",
+              act.hasRestTracker && !isExpandedActiveForm && "pb-9",
+              isDepleted && "opacity-35 grayscale"
+            )}
+          >
             {act.imageUrl && (
               <CroppedImage
                 src={act.imageUrl}
@@ -1072,17 +2251,26 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           </div>
         )}
 
-        {/* Layer 4: Full-Width List Layout for Active Form Traits & Exclusive Actions */}
+        {/* Layer 4: Full-width list layout for active form traits and exclusive actions */}
         {activeForm && (
           <div
             onPointerDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
-            className={cn("mx-3 mb-3 p-3 rounded-2xl bg-[#bb99ff]/10 border border-[#bb99ff]/30 flex flex-col gap-2", act.hasRestTracker && "mb-9")}
+            className={cn(
+              "mx-3 mb-3 p-3 rounded-2xl bg-[#bb99ff]/10 border border-[#bb99ff]/30 flex flex-col gap-2 transition-opacity",
+              act.hasRestTracker && "mb-9",
+              isDepleted && "opacity-35 grayscale"
+            )}
           >
             {(activeForm.speedNote ||
               (activeForm.darkvision && activeForm.darkvision > 0) ||
+              (activeForm.blindsight && activeForm.blindsight > 0) ||
+              (activeForm.tremorsense && activeForm.tremorsense > 0) ||
+              (activeForm.truesight && activeForm.truesight > 0) ||
+              (activeForm.immunities && activeForm.immunities.length > 0) ||
               (activeForm.resistances && activeForm.resistances.length > 0) ||
-              (activeForm.vulnerabilities && activeForm.vulnerabilities.length > 0)) && (
+              (activeForm.vulnerabilities && activeForm.vulnerabilities.length > 0) ||
+              (activeForm.conditionImmunities && activeForm.conditionImmunities.length > 0)) && (
               <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
                 {activeForm.speedNote && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
@@ -1093,9 +2281,36 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                 {activeForm.darkvision && activeForm.darkvision > 0 ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
                     <EyeVisionIcon />
-                    <span>{activeForm.darkvision} 呎</span>
+                    <span>黑暗 {activeForm.darkvision} 呎</span>
                   </span>
                 ) : null}
+                {activeForm.blindsight && activeForm.blindsight > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    <EyeVisionIcon />
+                    <span>盲視 {activeForm.blindsight} 呎</span>
+                  </span>
+                ) : null}
+                {activeForm.tremorsense && activeForm.tremorsense > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    <EyeVisionIcon />
+                    <span>震顫 {activeForm.tremorsense} 呎</span>
+                  </span>
+                ) : null}
+                {activeForm.truesight && activeForm.truesight > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                    <EyeVisionIcon />
+                    <span>真實 {activeForm.truesight} 呎</span>
+                  </span>
+                ) : null}
+                {(activeForm.immunities || []).map((im: string) => (
+                  <span
+                    key={`imm-${im}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/30"
+                  >
+                    <ImmunityStarIcon />
+                    <span>{DAMAGE_TYPES[im] || im}</span>
+                  </span>
+                ))}
                 {(activeForm.resistances || []).map((r: string) => (
                   <span
                     key={`res-${r}`}
@@ -1112,6 +2327,15 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                   >
                     <VulnerableCrackIcon />
                     <span>{DAMAGE_TYPES[v] || v}</span>
+                  </span>
+                ))}
+                {(activeForm.conditionImmunities || []).map((ci: string) => (
+                  <span
+                    key={`ci-${ci}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/35"
+                  >
+                    <ConditionBanIcon />
+                    <span>{CONDITIONS_2024[ci] || ci}</span>
                   </span>
                 ))}
               </div>
@@ -1185,19 +2409,52 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           </div>
         )}
 
-        {/* Bottom-Right Multi-Charge Tracker */}
+        {/* Bottom-Right Multi-Charge Tracker (Dots up to 8, Numeric Counter above 8) */}
         {act.hasRestTracker && (
           <div
             onPointerDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
             className="absolute bottom-2 right-2.5 flex items-center gap-1.5 z-10"
           >
-            {maxCharges > 1 ? (
+            {maxCharges > 8 ? (
+              <div className="flex items-center gap-1.5 bg-mirage-100 dark:bg-mirage-950/90 px-2 py-0.5 rounded-full border border-mirage-200 dark:border-mirage-700 shadow-sm text-[11px] font-black">
+                <span className="text-[10px] text-mirage-500">
+                  {act.restType === "long" ? "長休" : "短休"}
+                </span>
+                <button
+                  type="button"
+                  disabled={isReadOnly || currentCharges <= 0}
+                  onClick={() => {
+                    playClickSound();
+                    const nextVal = Math.max(0, currentCharges - 1);
+                    onUpdate({ ...act, restCurrent: nextVal, isRestUsed: nextVal === 0 });
+                  }}
+                  className="w-4 h-4 rounded-full bg-mirage-200 dark:bg-mirage-800 flex items-center justify-center disabled:opacity-35 outline-none"
+                >
+                  -
+                </button>
+                <span className="font-mono text-[#bb99ff]">
+                  {currentCharges}/{maxCharges}
+                </span>
+                <button
+                  type="button"
+                  disabled={isReadOnly || currentCharges >= maxCharges}
+                  onClick={() => {
+                    playClickSound();
+                    const nextVal = Math.min(maxCharges, currentCharges + 1);
+                    onUpdate({ ...act, restCurrent: nextVal, isRestUsed: nextVal === 0 });
+                  }}
+                  className="w-4 h-4 rounded-full bg-mirage-200 dark:bg-mirage-800 flex items-center justify-center disabled:opacity-35 outline-none"
+                >
+                  +
+                </button>
+              </div>
+            ) : maxCharges > 1 ? (
               <div className="flex items-center gap-1 bg-mirage-100 dark:bg-mirage-950/90 px-2 py-0.5 rounded-full border border-mirage-200 dark:border-mirage-700 shadow-sm">
                 <span className="text-[10px] font-black text-mirage-500 mr-0.5">
                   {act.restType === "long" ? "長休" : "短休"}
                 </span>
-                {Array.from({ length: Math.min(maxCharges, 8) }).map((_, idx) => (
+                {Array.from({ length: maxCharges }).map((_, idx) => (
                   <button
                     key={idx}
                     type="button"
@@ -1266,7 +2523,6 @@ export const SortableActionItem = React.memo(function SortableActionItem({
               passiveTotals={passiveTotals}
               onClose={() => setDetailModalOpen(false)}
               onOpenLightbox={() => setLightboxOpen(true)}
-              onTriggerTargetEffect={onTriggerTargetEffect}
             />
           </div>
         </div>
@@ -1330,6 +2586,10 @@ export const TRACKER_ICONS: Record<string, JSX.Element> = {
   sun: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="M4.93 4.93l1.41 1.41" /><path d="M17.66 17.66l1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="M6.34 17.66l-1.41 1.41" /><path d="M19.07 4.93l-1.41 1.41" /></svg>,
   moon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>,
   eye: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>,
+  bow: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 5 5 19" /><path d="M15 5h4v4" /><path d="M5 15v4h4" /><path d="M7 7c5 1 9 5 10 10" /></svg>,
+  gem: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 3 18 3 22 9 12 22 2 9 6 3" /><line x1="2" y1="9" x2="22" y2="9" /></svg>,
+  potion: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6" /><path d="M10 3v5l-4.5 7.5A3 3 0 0 0 8 20h8a3 3 0 0 0 2.5-4.5L14 8V3" /></svg>,
+  leaf: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" /><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></svg>,
 };
 
 export const JOURNAL_TAGS = [
@@ -1340,7 +2600,216 @@ export const JOURNAL_TAGS = [
   { id: "loot", label: "戰利品", color: "text-orange-700 dark:text-orange-400", bg: "bg-orange-500/15" },
   { id: "other", label: "其他", color: "text-slate-700 dark:text-slate-400", bg: "bg-slate-500/15" }
 ];
+export const CopyClipboardIcon = ({ className = "size-3" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="9" y="9" width="13" height="13" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
 
+export const ChecklistIcon = ({ className = "size-3.5" }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m3 17 2 2 4-4" />
+    <path d="m3 7 2 2 4-4" />
+    <line x1="13" y1="6" x2="21" y2="6" />
+    <line x1="13" y1="12" x2="21" y2="12" />
+    <line x1="13" y1="18" x2="21" y2="18" />
+  </svg>
+);
+export interface JournalPaperTheme {
+  id: string;
+  label: string;
+  bg: string;
+  text: string;
+  border: string;
+  accent: string;
+}
+
+// 12 curated paper and manuscript themes
+export const JOURNAL_PAPER_THEMES: JournalPaperTheme[] = [
+  { id: "panel", label: "深色面板", bg: "#2d3143", text: "#f3f4f6", border: "rgba(255, 255, 255, 0.14)", accent: "#bb99ff" },
+  { id: "vellum", label: "象牙羊皮", bg: "#fbf7ec", text: "#2c1e16", border: "rgba(120, 85, 58, 0.28)", accent: "#9a3412" },
+  { id: "standard", label: "泛黃手札", bg: "#f4e4bc", text: "#3e2723", border: "rgba(141, 110, 99, 0.3)", accent: "#b45309" },
+  { id: "gilded_letter", label: "燙金信箋", bg: "#f9f3e5", text: "#3b2314", border: "rgba(180, 83, 9, 0.3)", accent: "#b45309" },
+  { id: "official", label: "官方文獻", bg: "#f5f5f0", text: "#001f4d", border: "rgba(30, 64, 175, 0.24)", accent: "#2563eb" },
+  { id: "herbarium", label: "植物手札", bg: "#e8ece2", text: "#1f3326", border: "rgba(21, 128, 61, 0.28)", accent: "#15803d" },
+  { id: "academic", label: "探險皮冊", bg: "#5c4033", text: "#f0d4ae", border: "rgba(245, 158, 11, 0.32)", accent: "#fbbf24" },
+  { id: "blueprint", label: "航海藍圖", bg: "#16324f", text: "#e0f2fe", border: "rgba(56, 189, 248, 0.32)", accent: "#38bdf8" },
+  { id: "arcane", label: "奧術星輝", bg: "#1e1b4b", text: "#e0e7ff", border: "rgba(168, 85, 247, 0.32)", accent: "#c084fc" },
+  { id: "nature", label: "翠林古卷", bg: "#14291e", text: "#dcfce7", border: "rgba(34, 197, 94, 0.28)", accent: "#4ade80" },
+  { id: "blood", label: "染血秘卷", bg: "#2a0808", text: "#ffd0d0", border: "rgba(239, 68, 68, 0.3)", accent: "#f87171" },
+  { id: "shadow", label: "幽影秘錄", bg: "#18181b", text: "#e4e4e7", border: "rgba(161, 161, 170, 0.24)", accent: "#f472b6" }
+];
+
+// Map both new theme IDs and legacy color keys safely
+export function getJournalPaperTheme(id?: string): JournalPaperTheme {
+  const found = JOURNAL_PAPER_THEMES.find(t => t.id === id);
+  if (found) return found;
+  const legacyMap: Record<string, string> = {
+    cyan: "blueprint",
+    blue: "blueprint",
+    amber: "standard",
+    orange: "academic",
+    emerald: "nature",
+    teal: "nature",
+    purple: "arcane",
+    violet: "arcane",
+    indigo: "arcane",
+    rose: "blood",
+    red: "blood",
+    pink: "shadow",
+    slate: "panel"
+  };
+  const mappedId = (id && legacyMap[id]) || "panel";
+  return JOURNAL_PAPER_THEMES.find(t => t.id === mappedId) || JOURNAL_PAPER_THEMES[0];
+}
+
+// Strip formatting syntax for clean card summary previews
+export function stripNoteFormatting(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/^\s*#{1,3}\s+/gm, "")
+    .replace(/^\s*>\s+/gm, "")
+    .replace(/^\s*---\s*$/gm, "")
+    .replace(/^\s*(?:-\s*)?\[\s*[xX]?\s*\]\s*/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/==(.*?)==/g, "$1")
+    .replace(/\n+/g, " ")
+    .trim();
+}
+
+// Parse inline bold, italic, and highlight tokens
+function renderInlineNoteTokens(text: string, accent: string): React.ReactNode {
+  const regex = /(\*\*[^*]+\*\*|==[^=]+==|\*[^*]+\*)/g;
+  const parts = text.split(regex);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-black">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("==") && part.endsWith("==") && part.length > 4) {
+      return (
+        <mark
+          key={idx}
+          style={{ backgroundColor: `${accent}33`, color: "inherit" }}
+          className="px-1 rounded font-bold"
+        >
+          {part.slice(2, -2)}
+        </mark>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={idx} className="italic opacity-90">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+// Shared formatted note renderer supporting 7 lightweight styles and clickable checklists
+export function NoteContentRenderer({
+  content,
+  theme,
+  isReadOnly,
+  onToggleChecklist
+}: {
+  content: string;
+  theme: JournalPaperTheme;
+  isReadOnly?: boolean;
+  onToggleChecklist?: (lineIndex: number) => void;
+}) {
+  if (!content || !content.trim()) {
+    return <div className="text-sm opacity-60">尚無內容</div>;
+  }
+
+  // Normalize line endings so regex matching works consistently across platforms
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
+  return (
+    <div className="flex flex-col gap-2 text-[17px] leading-relaxed">
+      {lines.map((line, idx) => {
+        if (/^\s*---\s*$/.test(line)) {
+          return (
+            <hr
+              key={idx}
+              style={{ borderColor: theme.border }}
+              className="my-1.5 border-t"
+            />
+          );
+        }
+
+        const headingMatch = line.match(/^\s*#{1,3}\s+(.*)$/);
+        if (headingMatch) {
+          return (
+            <div
+              key={idx}
+              style={{ color: theme.accent }}
+              className="text-[20px] font-black pt-1 pb-0.5 break-words"
+            >
+              {renderInlineNoteTokens(headingMatch[1], theme.accent)}
+            </div>
+          );
+        }
+
+        const quoteMatch = line.match(/^\s*>\s?(.*)$/);
+        if (quoteMatch) {
+          return (
+            <div
+              key={idx}
+              style={{ borderLeftColor: theme.accent, backgroundColor: `${theme.accent}18` }}
+              className="border-l-[3px] pl-3 py-1 rounded-r-lg italic break-words"
+            >
+              {renderInlineNoteTokens(quoteMatch[1], theme.accent)}
+            </div>
+          );
+        }
+
+        const unchecked = line.match(/^\s*(?:-\s*)?\[\s*\]\s*(.*)$/);
+        const checked = line.match(/^\s*(?:-\s*)?\[\s*[xX]\s*\]\s*(.*)$/);
+        if (unchecked || checked) {
+          const isDone = Boolean(checked);
+          const label = (checked ? checked[1] : unchecked![1]) || "";
+          return (
+            <button
+              key={idx}
+              type="button"
+              disabled={isReadOnly || !onToggleChecklist}
+              onClick={() => onToggleChecklist && onToggleChecklist(idx)}
+              className="flex items-start gap-2.5 text-left py-0.5 px-1.5 rounded-lg hover:bg-black/10 transition-colors outline-none"
+            >
+              <span
+                style={{
+                  borderColor: isDone ? theme.accent : theme.border,
+                  backgroundColor: isDone ? theme.accent : "transparent",
+                  color: theme.bg
+                }}
+                className="w-5 h-5 mt-1 rounded-full border-2 flex items-center justify-center shrink-0 text-[11px] font-black transition-all"
+              >
+                {isDone ? "✓" : ""}
+              </span>
+              <span className={cn("flex-1 break-words", isDone && "line-through opacity-55")}>
+                {renderInlineNoteTokens(label, theme.accent)}
+              </span>
+            </button>
+          );
+        }
+
+        return (
+          <div key={idx} className="whitespace-pre-wrap break-words min-h-[1.3em]">
+            {renderInlineNoteTokens(line, theme.accent)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 export const SortableTrackerItem = React.memo(function SortableTrackerItem({ t, isReadOnly, updateTokenData, updateTokenArrayItem, inventory, viewMode, onEdit, onDelete }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: t.id });
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1, opacity: isDragging ? 0.8 : 1 };
@@ -1614,7 +3083,7 @@ export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSa
               openActionWorkshopModal(tokenId, {
                 actionId: initialData?.id,
                 defaultTag: defaultTag || "一般",
-                step: "import"
+                mode: "library"
               });
             }}
             className="flex-1 py-2 px-3 rounded-xl bg-[#bb99ff]/15 hover:bg-[#bb99ff]/25 text-[#bb99ff] border border-[#bb99ff]/30 text-xs font-black transition-all outline-none"
@@ -1628,7 +3097,7 @@ export function ActionForm({ initialData, defaultTag, allowedTypes, isNote, onSa
               openActionWorkshopModal(tokenId, {
                 actionId: initialData?.id,
                 defaultTag: defaultTag || "一般",
-                step: "combat"
+                mode: "manage"
               });
             }}
             className="flex-1 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-500 border border-amber-500/30 text-xs font-black transition-all outline-none"

@@ -12,6 +12,7 @@ export type BonusTargetType =
   | "all_damage"
   | "ac"
   | "initiative"
+  | "speed"
   | "darkvision"
   | "all_saves"
   | "str_save"
@@ -45,16 +46,42 @@ export interface FormActionEntry {
   description?: string;
 }
 
+export interface CharacterTraitsConfig {
+  walkSpeed?: number;
+  flySpeed?: number;
+  swimSpeed?: number;
+  climbSpeed?: number;
+  burrowSpeed?: number;
+  darkvision?: number;
+  blindsight?: number;
+  tremorsense?: number;
+  truesight?: number;
+  damageImmunities?: string[];
+  damageResistances?: string[];
+  damageVulnerabilities?: string[];
+  conditionImmunities?: string[];
+  languages?: string;
+  proficiencies?: string;
+}
+
 export interface FormSwitchConfig {
   id?: string;
   formName?: string;
   tokenImageUrl?: string;
   tokenImageData?: any;
   tokenGridData?: any;
+  tokenScale?: number;
+  tempHpMode?: "fixed" | "level_mult" | "dice";
   tempHp?: number;
+  tempHpMult?: number;
+  tempHpDice?: string;
+  clearTempHpOnExit?: boolean;
   acMode?: "none" | "override" | "bonus";
   acValue?: number;
   darkvision?: number;
+  blindsight?: number;
+  tremorsense?: number;
+  truesight?: number;
   overrideStr?: number;
   overrideDex?: number;
   overrideCon?: number;
@@ -62,8 +89,10 @@ export interface FormSwitchConfig {
   overrideWis?: number;
   overrideCha?: number;
   speedNote?: string;
+  immunities?: string[];
   resistances?: string[];
   vulnerabilities?: string[];
+  conditionImmunities?: string[];
   extraActions?: FormActionEntry[];
 }
 
@@ -75,6 +104,7 @@ export interface CustomAction {
   imageUrl?: string;
   imageCrop?: { x: number; y: number; scale: number };
   isFavorite?: boolean;
+  isHidden?: boolean;
   isWeapon?: boolean;
   hasHit?: boolean;
   hasDamage?: boolean;
@@ -119,36 +149,86 @@ export interface CustomAction {
   embersVariants?: Record<string, string>;
 }
 
+export interface PactMagicConfig {
+  enabled: boolean;
+  max: number;
+  current: number;
+  level: number;
+}
+
+export interface SpellPrepLimitConfig {
+  mode: "custom" | "level_plus_mod" | "half_level_plus_mod";
+  customMax: number;
+  cantripMax: number;
+  bonusMax?: number;
+}
+
+export interface SpellLoadout {
+  id: string;
+  name: string;
+  spellIds: string[];
+}
+export interface RoleplayAnchors {
+  traits?: string;
+  quirk?: string;
+  goal?: string;
+}
 export interface CustomSpell {
   id: string;
   name: string;
   level: number;
+  school?: string;
   description: string;
-  
+  imageUrl?: string;
+  imageCrop?: { x: number; y: number; scale: number };
+
+  preparedState?: "unprepared" | "prepared" | "always";
+  isHidden?: boolean;
+
   embersId?: string;
   embersVariants?: Record<string, string>;
 
   hasRoll?: boolean;
   hasHit?: boolean;
   hasDamage?: boolean;
-  rollStat?: "none" | "str" | "dex" | "con" | "int" | "wis" | "cha";
+  isHealing?: boolean;
+  rollStat?: "default" | "none" | "str" | "dex" | "con" | "int" | "wis" | "cha";
   isProficient?: boolean;
   addModToDamage?: boolean;
   damageDice?: string;
   damageType?: string;
+  flatBonus?: number;
+  bonusTarget?: "both" | "hit" | "damage";
+
+  cantripScaling?: boolean;
+  upcastDice?: string;
+  upcastNote?: string;
+
+  hasSaveDc?: boolean;
+  saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  saveHalfOnSuccess?: boolean;
+  appliedConditions?: string[];
 
   castingTime?: string;
+  range?: string;
+  areaShape?: "none" | "sphere" | "cone" | "line" | "cube" | "cylinder" | "emanation";
+  areaSize?: string;
   duration?: string;
   isConcentration?: boolean;
   isConcentrating?: boolean;
+  activeCastLevel?: number;
   isRitual?: boolean;
   hasVerbal?: boolean;
   hasSomatic?: boolean;
   materials?: string;
-  flatBonus?: number;
-  bonusTarget?: "both" | "hit" | "damage";
-}
 
+  freeCastMax?: number;
+  freeCastCurrent?: number;
+  freeCastRest?: "short" | "long";
+
+  isBuffActive?: boolean;
+  passiveBonuses?: PassiveBonusRule[];
+}
 export type ItemMainType = "gear" | "weapon" | "armor" | "shield" | "consumable" | "magic";
 
 export interface InventoryItem {

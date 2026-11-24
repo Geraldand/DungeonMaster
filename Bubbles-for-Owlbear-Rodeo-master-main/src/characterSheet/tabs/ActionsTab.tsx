@@ -4,7 +4,6 @@ import OBR from "@owlbear-rodeo/sdk";
 import { useTokenState, useTokenDispatch } from "../TokenContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   EyeOpenIcon,
   EyeClosedIcon,
@@ -32,31 +31,62 @@ import {
   useSortable
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { DEFAULT_ACTIONS, parseItems } from "@/metadataHelpers/itemMetadataHelpers";
-import { getName } from "@/metadataHelpers/nameHelpers";
+import { DEFAULT_ACTIONS } from "@/metadataHelpers/itemMetadataHelpers";
 import {
   playClickSound,
+  playChangingSound,
   SortableActionItem,
-  computeActivePassiveBonuses,
+  computeEffectiveStats,
   openActionWorkshopModal,
   getActionForms,
   MorphIcon
 } from "../SheetComponents";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
-import { CustomAction, FormSwitchConfig } from "@/metadataHelpers/TokenType";
 import {
   ACTIONS_METADATA_ID,
   DELETED_DEFAULTS_METADATA_ID,
   ACTION_ORDER_METADATA_ID,
   TAG_ORDER_METADATA_ID,
-  HEALTH_METADATA_ID,
-  MAX_HEALTH_METADATA_ID,
-  TEMP_HEALTH_METADATA_ID,
-  ARMOR_CLASS_METADATA_ID,
-  ABILITIES_METADATA_ID
+  TEMP_HEALTH_METADATA_ID
 } from "@/metadataHelpers/itemMetadataIds";
+import { CustomAction, FormSwitchConfig } from "@/metadataHelpers/TokenType";
 
-
+const QUICK_ACTION_TYPE_FILTERS = [
+  { id: "all", label: "全部", dot: "bg-[#bb99ff]", activeClass: "bg-[#bb99ff] text-slate-950 shadow-sm" },
+  { id: "action", label: "主要", dot: "bg-emerald-400", activeClass: "bg-emerald-500/25 text-emerald-300 shadow-sm" },
+  { id: "bonus_action", label: "附贈", dot: "bg-orange-400", activeClass: "bg-orange-500/25 text-orange-300 shadow-sm" },
+  { id: "reaction", label: "反應", dot: "bg-purple-400", activeClass: "bg-purple-500/25 text-purple-300 shadow-sm" },
+  { id: "feature", label: "特性", dot: "bg-cyan-400", activeClass: "bg-cyan-500/25 text-cyan-300 shadow-sm" },
+  { id: "free_action", label: "物品", dot: "bg-amber-400", activeClass: "bg-amber-500/25 text-amber-300 shadow-sm" }
+];
+function evaluateFormTempHp(form: FormSwitchConfig, level: number): number {
+  const mode = form.tempHpMode || "fixed";
+  if (mode === "level_mult") {
+    return Math.max(0, Math.floor((level || 1) * (Number(form.tempHpMult) || 1)));
+  }
+  if (mode === "dice") {
+    const raw = (form.tempHpDice || "1d8").replace(/\s+/g, "").toLowerCase();
+    const tokens = raw.match(/[+-]?[^+-]+/g) || [];
+    let total = 0;
+    for (const tk of tokens) {
+      const sign = tk.startsWith("-") ? -1 : 1;
+      const body = tk.replace(/^[+-]/, "");
+      const m = body.match(/^(\d*)d(\d+)$/);
+      if (m) {
+        const count = m[1] ? parseInt(m[1], 10) : 1;
+        const sides = parseInt(m[2], 10) || 6;
+        for (let i = 0; i < count; i++) {
+          total += sign * (Math.floor(Math.random() * sides) + 1);
+        }
+      } else {
+        const num = parseInt(body, 10);
+        if (!isNaN(num)) total += sign * num;
+      }
+    }
+    return Math.max(0, total);
+  }
+  return Math.max(0, Number(form.tempHp) || 0);
+}
 function SortableTagItem({ tag }: { tag: string }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tag });
   const style = {
@@ -82,43 +112,21 @@ function SortableTagItem({ tag }: { tag: string }) {
   );
 }
 
-function evaluateDiceTotal(diceStr: string, bonus: number): number {
-  const match = (diceStr || "1d6").toLowerCase().trim().match(/^(\d*)d(\d+)$/);
-  if (!match) {
-    const fixed = parseInt(diceStr, 10);
-    return Math.max(0, (isNaN(fixed) ? 0 : fixed) + bonus);
-  }
-  const count = match[1] ? parseInt(match[1], 10) : 1;
-  const sides = parseInt(match[2], 10) || 6;
-  let sum = 0;
-  for (let i = 0; i < count; i++) {
-    sum += Math.floor(Math.random() * sides) + 1;
-  }
-  return Math.max(0, sum + bonus);
-}
-
 export default function ActionsTab() {
   const { token, role, isReadOnly, profBonus, viewMode } = useTokenState();
   const { updateTokenData, updateMultipleTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
 
-  // Marquee category filter: "all" flows slowly, selecting a tag pauses marquee and isolates that tag
   const [selectedTag, setSelectedTag] = useState<string>("all");
+  const [selectedType, setSelectedType] = useState<string>("all");
   const [editingTagTitle, setEditingTagTitle] = useState<{ old: string; new: string } | null>(null);
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({ 基礎: true });
   const [isEditingTagOrder, setIsEditingTagOrder] = useState(false);
+  const [formPickerAction, setFormPickerAction] = useState<CustomAction | null>(null);
 
   const marqueeRef = useRef<HTMLDivElement | null>(null);
   const isMarqueeHoverRef = useRef<boolean>(false);
   const scrollPosRef = useRef<number>(0);
   const scrollDirRef = useRef<1 | -1>(1);
-  const [formPickerAction, setFormPickerAction] = useState<CustomAction | null>(null);
-  const [targetModalState, setTargetModalState] = useState<{
-    action: CustomAction;
-    amount: number;
-    useHalf: boolean;
-    partyTokens: { id: string; name: string; hp: number; maxHp: number; tempHp: number }[];
-    selectedIds: Set<string>;
-  } | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -151,15 +159,30 @@ export default function ActionsTab() {
     return iA - iB;
   });
 
-  const actionTabActions = displayActions.filter(a =>
+  const allActionTabActions = displayActions.filter(a =>
     ["action", "bonus_action", "reaction", "free_action", "feature"].includes(a.type)
   );
 
-  const passiveTotals = computeActivePassiveBonuses(actionTabActions);
+  const effectiveStats = computeEffectiveStats(
+    token.abilities,
+    token.armorClass,
+    allActionTabActions,
+    token.spells || [],
+    Number(rawMetadata.exhaustion) || 0
+  );
 
-  // Separate user tags from the isolated "基礎" tag
+  // Filter hidden actions out for players
+  const isPlayerView = role !== "GM" || isReadOnly;
+  const visibleActionsPool = isPlayerView
+    ? allActionTabActions.filter(a => {
+        if (a.isHidden) return false;
+        if (a.tag !== "基礎" && hiddenTags.includes(a.tag || "一般")) return false;
+        return true;
+      })
+    : allActionTabActions;
+
   const nonBasicTags = Array.from(
-    new Set(actionTabActions.map(a => a.tag || "一般").filter(t => t !== "基礎"))
+    new Set(visibleActionsPool.map(a => a.tag || "一般").filter(t => t !== "基礎"))
   ).sort((a, b) => {
     const orderA = savedTagOrder.indexOf(a);
     const orderB = savedTagOrder.indexOf(b);
@@ -171,14 +194,65 @@ export default function ActionsTab() {
     return a.localeCompare(b);
   });
 
-  const visibleMarqueeTags = isReadOnly
-    ? nonBasicTags.filter(t => !hiddenTags.includes(t))
-    : nonBasicTags;
+  const hasBasicActions = visibleActionsPool.some(a => (a.tag || "") === "基礎");
 
-  const hasBasicActions = actionTabActions.some(a => (a.tag || "") === "基礎");
+  // Auto-reset locked tag if that category becomes empty
+  useEffect(() => {
+    if (selectedTag !== "all" && !nonBasicTags.includes(selectedTag)) {
+      setSelectedTag("all");
+    }
+  }, [selectedTag, nonBasicTags]);
 
-  // Slow continuous marquee animation when selectedTag is "all"
-  // Attach non-passive wheel listener so hovering over marquee scrolls horizontally cleanly
+  // Smooth continuous marquee auto-scroll when viewing all categories
+  useEffect(() => {
+    if (selectedTag !== "all") return;
+    let rafId: number;
+    let lastTime = 0;
+
+    const handleBlur = () => {
+      isMarqueeHoverRef.current = false;
+    };
+    window.addEventListener("blur", handleBlur);
+
+    const step = (now: number) => {
+      if (lastTime === 0) {
+        lastTime = now;
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      const dt = Math.min(50, Math.max(0, now - lastTime));
+      lastTime = now;
+
+      const el = marqueeRef.current;
+      if (el) {
+        if (!isMarqueeHoverRef.current) {
+          const maxScroll = el.scrollWidth - el.clientWidth;
+          if (maxScroll > 2) {
+            scrollPosRef.current += scrollDirRef.current * (dt * 0.026);
+            if (scrollPosRef.current >= maxScroll) {
+              scrollPosRef.current = maxScroll;
+              scrollDirRef.current = -1;
+            } else if (scrollPosRef.current <= 0) {
+              scrollPosRef.current = 0;
+              scrollDirRef.current = 1;
+            }
+            el.scrollLeft = scrollPosRef.current;
+          }
+        } else {
+          scrollPosRef.current = el.scrollLeft;
+        }
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, [selectedTag, nonBasicTags.length]);
+
+  // Non-passive wheel listener for responsive horizontal scrolling while hovering marquee
   useEffect(() => {
     const el = marqueeRef.current;
     if (!el) return;
@@ -193,163 +267,120 @@ export default function ActionsTab() {
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
-  }, [visibleMarqueeTags.length]);
+  }, [nonBasicTags.length]);
 
-  const handleTriggerTargetEffect = async (act: CustomAction, flatBonus: number) => {
-    const rolledAmount = evaluateDiceTotal(act.damageDice || "1d6", flatBonus);
-    const allItems = await OBR.scene.items.getItems();
-    const parsedTokens = parseItems(allItems);
-    const currentCategory = (rawMetadata.sheetCategory as string) || "uncategorized";
-
-    const partyList = parsedTokens
-      .filter(t => {
-        if (t.item.id === token.item.id) return true;
-        const tMeta = (t.item.metadata[PLUGIN_METADATA_ID] as any) || {};
-        return (tMeta.sheetCategory || "uncategorized") === currentCategory;
-      })
-      .map(t => ({
-        id: t.item.id,
-        name: getName(t.item),
-        hp: t.health,
-        maxHp: t.maxHealth,
-        tempHp: t.tempHealth
-      }));
-
-    setTargetModalState({
-      action: act,
-      amount: rolledAmount,
-      useHalf: false,
-      partyTokens: partyList,
-      selectedIds: new Set([token.item.id])
-    });
-  };
-
-  const handleApplyTargetEffect = async () => {
-    if (!targetModalState || targetModalState.selectedIds.size === 0) return;
-    playClickSound();
-    const { action, amount, useHalf, selectedIds } = targetModalState;
-    const effectiveAmount = useHalf ? Math.floor(amount / 2) : amount;
-    const ids = Array.from(selectedIds);
-
-    await OBR.scene.items.updateItems(ids, items => {
-      for (const item of items) {
-        const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
-        const curHp = Number(meta[HEALTH_METADATA_ID]) || 0;
-        const maxHp = Number(meta[MAX_HEALTH_METADATA_ID]) || 0;
-        const curTemp = Number(meta[TEMP_HEALTH_METADATA_ID]) || 0;
-
-        if (action.targetEffect === "heal") {
-          meta[HEALTH_METADATA_ID] =
-            maxHp > 0 ? Math.min(maxHp, curHp + effectiveAmount) : curHp + effectiveAmount;
-        } else if (action.targetEffect === "temp_hp") {
-          meta[TEMP_HEALTH_METADATA_ID] = Math.max(curTemp, effectiveAmount);
-        } else if (action.targetEffect === "damage") {
-          const remainingDmg = Math.max(0, effectiveAmount - curTemp);
-          meta[TEMP_HEALTH_METADATA_ID] = Math.max(0, curTemp - effectiveAmount);
-          meta[HEALTH_METADATA_ID] = Math.max(0, curHp - remainingDmg);
-        }
-        item.metadata[PLUGIN_METADATA_ID] = meta;
-      }
-    });
-
-    if (action.consumeLinkedItem && action.linkedInventoryId) {
-      const invItem = (token.inventory || []).find(i => i.id === action.linkedInventoryId);
-      if (invItem) {
-        const rem = (invItem.quantity || 1) - 1;
-        if (rem <= 0) deleteTokenArrayItem("inventory", invItem.id);
-        else updateTokenArrayItem("inventory", invItem.id, { ...invItem, quantity: rem });
-      }
-    }
-
-    setTargetModalState(null);
-  };
-
-  // Apply a chosen form or deactivate form while safely backing up and restoring stats and token image
+  // Scheme 1: Single active form mutual exclusion with non-destructive stats and safe image swap
   const applyFormSelection = async (act: CustomAction, chosenForm: FormSwitchConfig | null) => {
-    playClickSound();
+    playChangingSound();
     const actionsKey = getPluginId("actions");
-    const flatKey = `${actionsKey}_${act.id}`;
 
     await OBR.scene.items.updateItems([token.item.id], items => {
       if (items.length === 0) return;
       const item = items[0] as any;
       const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+      const baseArr = Array.isArray(item.metadata[actionsKey])
+        ? [...(item.metadata[actionsKey] as any[])]
+        : [];
 
       if (chosenForm) {
-        // Backup original character state only when transitioning from normal state
-        if (!meta.formBackup) {
-          meta.formBackup = {
-            ac: token.armorClass,
-            abilities: { ...token.abilities },
+        // Backup original map token image and scale once before any form swaps them
+        if (!meta.formImageBackup) {
+          meta.formImageBackup = {
             image: item.image ? { ...item.image } : undefined,
-            grid: item.grid ? { ...item.grid } : undefined
+            grid: item.grid ? { ...item.grid } : undefined,
+            scale: item.scale ? { ...item.scale } : { x: 1, y: 1 },
+            clearTempHpOnExit: chosenForm.clearTempHpOnExit !== false
           };
-        }
-
-        const baseBackup = meta.formBackup;
-        const baseAc = baseBackup.ac ?? token.armorClass ?? 10;
-        const baseAbilities = baseBackup.abilities ? { ...baseBackup.abilities } : { ...token.abilities };
-
-        if (chosenForm.tempHp && chosenForm.tempHp > 0) {
-          meta[TEMP_HEALTH_METADATA_ID] = Math.max(Number(meta[TEMP_HEALTH_METADATA_ID]) || 0, chosenForm.tempHp);
-        }
-
-        if (chosenForm.acMode === "override" && chosenForm.acValue !== undefined) {
-          meta[ARMOR_CLASS_METADATA_ID] = chosenForm.acValue;
-        } else if (chosenForm.acMode === "bonus" && chosenForm.acValue !== undefined) {
-          meta[ARMOR_CLASS_METADATA_ID] = baseAc + chosenForm.acValue;
         } else {
-          meta[ARMOR_CLASS_METADATA_ID] = baseAc;
+          meta.formImageBackup.clearTempHpOnExit = chosenForm.clearTempHpOnExit !== false;
         }
 
-        const nextAbilities = { ...baseAbilities };
-        if (chosenForm.overrideStr && chosenForm.overrideStr > 0) nextAbilities.str = chosenForm.overrideStr;
-        if (chosenForm.overrideDex && chosenForm.overrideDex > 0) nextAbilities.dex = chosenForm.overrideDex;
-        if (chosenForm.overrideCon && chosenForm.overrideCon > 0) nextAbilities.con = chosenForm.overrideCon;
-        if (chosenForm.overrideInt && chosenForm.overrideInt > 0) nextAbilities.int = chosenForm.overrideInt;
-        if (chosenForm.overrideWis && chosenForm.overrideWis > 0) nextAbilities.wis = chosenForm.overrideWis;
-        if (chosenForm.overrideCha && chosenForm.overrideCha > 0) nextAbilities.cha = chosenForm.overrideCha;
-        meta[ABILITIES_METADATA_ID] = nextAbilities;
+        const gainedTempHp = evaluateFormTempHp(chosenForm, token.level || 1);
+        if (gainedTempHp > 0) {
+          meta[TEMP_HEALTH_METADATA_ID] = Math.max(
+            Number(meta[TEMP_HEALTH_METADATA_ID]) || 0,
+            gainedTempHp
+          );
+        }
 
-        // Temporarily swap map token image if configured for this form
+        // Swap map token image if this form has one, else keep original default image
         if (chosenForm.tokenImageData) {
           item.image = { ...chosenForm.tokenImageData };
           if (chosenForm.tokenGridData) {
             item.grid = { ...chosenForm.tokenGridData };
           }
-        } else if (baseBackup.image) {
-          item.image = { ...baseBackup.image };
-          if (baseBackup.grid) {
-            item.grid = { ...baseBackup.grid };
+        } else if (meta.formImageBackup?.image) {
+          item.image = { ...meta.formImageBackup.image };
+          if (meta.formImageBackup.grid) {
+            item.grid = { ...meta.formImageBackup.grid };
           }
         }
-      } else {
-        // Restore original stats and token image upon deactivating
-        const backup = meta.formBackup;
-        if (backup) {
-          if (backup.ac !== undefined) meta[ARMOR_CLASS_METADATA_ID] = backup.ac;
-          if (backup.abilities) meta[ABILITIES_METADATA_ID] = backup.abilities;
-          if (backup.image) item.image = { ...backup.image };
-          if (backup.grid) item.grid = { ...backup.grid };
-          delete meta.formBackup;
+
+        const baseScale = meta.formImageBackup?.scale || { x: 1, y: 1 };
+        if (chosenForm.tokenScale && chosenForm.tokenScale > 0) {
+          item.scale = {
+            x: baseScale.x * chosenForm.tokenScale,
+            y: baseScale.y * chosenForm.tokenScale
+          };
+        } else {
+          item.scale = { ...baseScale };
         }
+
+        // Enforce single active form across all action cards
+        const nextArr = baseArr.map(entry => {
+          const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
+          if (merged.id === act.id) {
+            const updated = {
+              ...merged,
+              isFormActive: true,
+              activeFormId: chosenForm.id || ""
+            };
+            item.metadata[`${actionsKey}_${merged.id}`] = updated;
+            return updated;
+          }
+          if (merged.isFormActive) {
+            const deactivated = { ...merged, isFormActive: false, activeFormId: "" };
+            item.metadata[`${actionsKey}_${merged.id}`] = deactivated;
+            return deactivated;
+          }
+          return merged;
+        });
+
+        if (!nextArr.some(a => a.id === act.id)) {
+          const updatedTarget = {
+            ...act,
+            isFormActive: true,
+            activeFormId: chosenForm.id || ""
+          };
+          nextArr.push(updatedTarget);
+          item.metadata[`${actionsKey}_${act.id}`] = updatedTarget;
+        }
+        item.metadata[actionsKey] = nextArr;
+      } else {
+        // Restore original token image, scale and deactivate active form
+        if (meta.formImageBackup) {
+          if (meta.formImageBackup.image) item.image = { ...meta.formImageBackup.image };
+          if (meta.formImageBackup.grid) item.grid = { ...meta.formImageBackup.grid };
+          if (meta.formImageBackup.scale) item.scale = { ...meta.formImageBackup.scale };
+          if (meta.formImageBackup.clearTempHpOnExit !== false) {
+            meta[TEMP_HEALTH_METADATA_ID] = 0;
+          }
+          delete meta.formImageBackup;
+        }
+
+        const nextArr = baseArr.map(entry => {
+          const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
+          if (merged.id === act.id || merged.isFormActive) {
+            const deactivated = { ...merged, isFormActive: false, activeFormId: "" };
+            item.metadata[`${actionsKey}_${merged.id}`] = deactivated;
+            return deactivated;
+          }
+          return merged;
+        });
+        item.metadata[actionsKey] = nextArr;
       }
 
       item.metadata[PLUGIN_METADATA_ID] = meta;
-
-      const updatedAct: CustomAction = {
-        ...act,
-        isFormActive: Boolean(chosenForm),
-        activeFormId: chosenForm?.id || ""
-      };
-      const baseArr = Array.isArray(item.metadata[actionsKey])
-        ? [...(item.metadata[actionsKey] as any[])]
-        : [];
-      const idx = baseArr.findIndex(a => a.id === act.id);
-      if (idx !== -1) baseArr[idx] = updatedAct;
-      else baseArr.push(updatedAct);
-      item.metadata[actionsKey] = baseArr;
-      item.metadata[flatKey] = updatedAct;
     });
 
     setFormPickerAction(null);
@@ -360,23 +391,67 @@ export default function ActionsTab() {
     if (forms.length === 0) return;
 
     if (forms.length === 1) {
-      if (act.isFormActive) {
-        await applyFormSelection(act, null);
-      } else {
-        await applyFormSelection(act, forms[0]);
-      }
+      if (act.isFormActive) await applyFormSelection(act, null);
+      else await applyFormSelection(act, forms[0]);
       return;
     }
 
     setFormPickerAction(act);
   };
 
-  const toggleTagVisibility = (e: React.MouseEvent, tag: string) => {
+  // Toggle visibility of a single action for GM
+  const handleToggleActionHidden = async (act: CustomAction) => {
+    const nextHidden = !act.isHidden;
+    const tag = act.tag || "一般";
+
+    // If revealing an action inside a hidden tag, remove tag from legacy hiddenTags so players can see it
+    if (!nextHidden && hiddenTags.includes(tag)) {
+      await updateTokenData(
+        "hiddenTags",
+        hiddenTags.filter(t => t !== tag)
+      );
+    }
+
+    await updateTokenArrayItem(ACTIONS_METADATA_ID, act.id, {
+      ...act,
+      isHidden: nextHidden
+    });
+  };
+
+  // Category eye button controls batch hide/reveal for all actions in that category
+  const toggleCategoryBatchVisibility = async (e: React.MouseEvent, tag: string) => {
     e.stopPropagation();
-    const newHidden = hiddenTags.includes(tag)
-      ? hiddenTags.filter(t => t !== tag)
-      : [...hiddenTags, tag];
-    updateTokenData("hiddenTags", newHidden);
+    const groupActs = allActionTabActions.filter(a => (a.tag || "一般") === tag);
+    if (groupActs.length === 0) return;
+
+    const allCurrentlyHidden = groupActs.every(a => Boolean(a.isHidden));
+    const nextHiddenState = !allCurrentlyHidden;
+
+    const actionsKey = getPluginId("actions");
+    await OBR.scene.items.updateItems([token.item.id], items => {
+      if (items.length === 0) return;
+      const item = items[0];
+      const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+      const currentHiddenTags = Array.isArray(meta.hiddenTags) ? [...meta.hiddenTags] : [];
+      meta.hiddenTags = currentHiddenTags.filter(t => t !== tag);
+      item.metadata[PLUGIN_METADATA_ID] = meta;
+
+      const baseArr = Array.isArray(item.metadata[actionsKey])
+        ? [...(item.metadata[actionsKey] as any[])]
+        : [];
+      const groupIds = new Set(groupActs.map(a => a.id));
+
+      const nextArr = baseArr.map(entry => {
+        const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
+        if (groupIds.has(merged.id)) {
+          const updated = { ...merged, isHidden: nextHiddenState };
+          item.metadata[`${actionsKey}_${merged.id}`] = updated;
+          return updated;
+        }
+        return merged;
+      });
+      item.metadata[actionsKey] = nextArr;
+    });
   };
 
   const handleRenameTag = (oldTag: string, newTag: string) => {
@@ -392,10 +467,16 @@ export default function ActionsTab() {
     });
   };
 
-  const handleDeleteAction = (id: string) => {
-    if (id.startsWith("basic-"))
+  const handleDeleteAction = async (id: string) => {
+    const targetAct = allActionTabActions.find(a => a.id === id);
+    if (targetAct?.isFormActive) {
+      await applyFormSelection(targetAct, null);
+    }
+    if (id.startsWith("basic-")) {
       updateTokenData(DELETED_DEFAULTS_METADATA_ID, [...token.deletedDefaults, id]);
-    else deleteTokenArrayItem(ACTIONS_METADATA_ID, id);
+    } else {
+      deleteTokenArrayItem(ACTIONS_METADATA_ID, id);
+    }
   };
 
   const handleUpdateSingleAction = (updatedAct: CustomAction) => {
@@ -457,117 +538,146 @@ export default function ActionsTab() {
       : [selectedTag];
 
   return (
-    <div className="flex flex-col gap-3.5 pb-20 relative">
-      {/* Top Slow Marquee Category Bar + Sort & Add Controls */}
-      <div className="flex items-center gap-2 z-20 sticky top-0 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md py-2 border-b border-mirage-200 dark:border-mirage-800">
-        <div
-          ref={marqueeRef}
-          onMouseEnter={() => {
-            isMarqueeHoverRef.current = true;
-          }}
-          onMouseLeave={() => {
-            isMarqueeHoverRef.current = false;
-          }}
-          onWheel={e => {
-            if (marqueeRef.current && e.deltaY !== 0) {
-              marqueeRef.current.scrollLeft += e.deltaY;
-              scrollPosRef.current = marqueeRef.current.scrollLeft;
-            }
-          }}
-          className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              playClickSound();
-              setSelectedTag("all");
+    <div className="flex flex-col gap-4 pb-20 relative">
+      <div className="flex flex-col gap-2.5 z-20 sticky top-0 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md py-2.5 border-b border-mirage-200 dark:border-mirage-800">
+        <div className="flex items-center gap-2">
+          <div
+            ref={marqueeRef}
+            onMouseEnter={() => {
+              isMarqueeHoverRef.current = true;
             }}
-            className={cn(
-              "px-3 py-1.5 rounded-full text-xs font-black shrink-0 border transition-all outline-none",
-              selectedTag === "all"
-                ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
-                : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800 hover:text-mirage-900 dark:hover:text-white"
-            )}
+            onMouseLeave={() => {
+              isMarqueeHoverRef.current = false;
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
           >
-            全部
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setSelectedTag("all");
+              }}
+              className={cn(
+                "px-3 py-1 rounded-full text-xs font-black shrink-0 border transition-all outline-none",
+                selectedTag === "all"
+                  ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
+                  : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800 hover:text-mirage-900 dark:hover:text-white"
+              )}
+            >
+              全部
+            </button>
 
-          {visibleMarqueeTags.map(tag => {
-            const active = selectedTag === tag;
+            {nonBasicTags.map(tag => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setSelectedTag(prev => (prev === tag ? "all" : tag));
+                    setCollapsedTags(p => ({ ...p, [tag]: false }));
+                  }}
+                  className={cn(
+                    "px-3 py-1 rounded-full text-xs font-bold shrink-0 border transition-all outline-none",
+                    active
+                      ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
+                      : "bg-white dark:bg-mirage-900 text-mirage-600 dark:text-mirage-300 border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff]/50"
+                  )}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+
+          {!isReadOnly && (
+            <div className="flex items-center gap-1.5 shrink-0 pl-1">
+              <Button
+                variant="outline"
+                className="h-8 w-8 rounded-full p-0 border-mirage-300 dark:border-mirage-700 bg-white/50 dark:bg-mirage-900/50 hover:bg-mirage-100 shadow-sm outline-none shrink-0"
+                onClick={() => {
+                  playClickSound();
+                  setIsEditingTagOrder(true);
+                }}
+                aria-label="調整分類順序"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 15 15"
+                  fill="none"
+                  stroke="currentColor"
+                  className="size-3.5 text-mirage-600 dark:text-mirage-300"
+                >
+                  <path
+                    d="M4.5 5.5L7.5 2.5L10.5 5.5M4.5 9.5L7.5 12.5L10.5 9.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </Button>
+
+              <Button
+                variant="outline"
+                className="h-8 w-8 rounded-full p-0 border-dashed border-mirage-300 dark:border-mirage-700 bg-white/50 dark:bg-mirage-900/50 hover:bg-mirage-100 shadow-sm outline-none shrink-0"
+                onClick={() =>
+                  openActionWorkshopModal(token.item.id, {
+                    defaultTag: selectedTag === "all" ? "一般" : selectedTag,
+                    mode: "library"
+                  })
+                }
+                aria-label="開啟動作與能力設定工坊"
+              >
+                <PlusIcon className="size-4" />
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Full-width segmented action type track */}
+        <div className="grid grid-cols-6 gap-0.5 bg-white dark:bg-mirage-900 p-1 rounded-full border border-mirage-200 dark:border-mirage-800 shadow-sm">
+          {QUICK_ACTION_TYPE_FILTERS.map(tf => {
+            const active = selectedType === tf.id;
             return (
               <button
-                key={tag}
+                key={tf.id}
                 type="button"
                 onClick={() => {
                   playClickSound();
-                  setSelectedTag(prev => (prev === tag ? "all" : tag));
-                  setCollapsedTags(p => ({ ...p, [tag]: false }));
+                  setSelectedType(prev => (prev === tf.id && tf.id !== "all" ? "all" : tf.id));
                 }}
                 className={cn(
-                  "px-3 py-1.5 rounded-full text-xs font-bold shrink-0 border transition-all outline-none",
+                  "h-7 rounded-full text-[11px] font-bold transition-all outline-none flex items-center justify-center gap-1",
                   active
-                    ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
-                    : "bg-white dark:bg-mirage-900 text-mirage-600 dark:text-mirage-300 border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff]/50"
+                    ? tf.activeClass
+                    : "text-mirage-500 hover:text-mirage-900 dark:hover:text-mirage-100"
                 )}
               >
-                {tag}
+                {!active && tf.id !== "all" && (
+                  <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", tf.dot)} />
+                )}
+                <span>{tf.label}</span>
               </button>
             );
           })}
         </div>
-
-        {!isReadOnly && (
-          <div className="flex items-center gap-1.5 shrink-0 pl-1">
-            <Button
-              variant="outline"
-              className="h-8 w-8 rounded-full p-0 border-mirage-300 dark:border-mirage-700 bg-white/50 dark:bg-mirage-900/50 hover:bg-mirage-100 shadow-sm outline-none shrink-0"
-              onClick={() => {
-                playClickSound();
-                setIsEditingTagOrder(true);
-              }}
-              title="調整分類順序"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 15 15"
-                fill="none"
-                stroke="currentColor"
-                className="size-3.5 text-mirage-600 dark:text-mirage-300"
-              >
-                <path
-                  d="M4.5 5.5L7.5 2.5L10.5 5.5M4.5 9.5L7.5 12.5L10.5 9.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </Button>
-
-            <Button
-              variant="outline"
-              className="h-8 w-8 rounded-full p-0 border-dashed border-mirage-300 dark:border-mirage-700 bg-white/50 dark:bg-mirage-900/50 hover:bg-mirage-100 shadow-sm outline-none shrink-0"
-              onClick={() =>
-                openActionWorkshopModal(token.item.id, {
-                  defaultTag: selectedTag === "all" ? "一般" : selectedTag,
-                  mode: "library"
-                })
-              }
-              title="開啟動作與能力設定工坊"
-            >
-              <PlusIcon className="size-4" />
-            </Button>
-          </div>
-        )}
       </div>
 
-      {/* Category Accordions (Basic Category Always Pinned at Bottom & Collapsed by Default) */}
+      {/* Category Accordions */}
       {groupsToRender.map(groupKey => {
         const isBasicGroup = groupKey === "基礎";
-        const groupActions = actionTabActions.filter(a => (a.tag || "一般") === groupKey);
+        const groupActions = visibleActionsPool.filter(a => {
+          if ((a.tag || "一般") !== groupKey) return false;
+          if (selectedType !== "all" && a.type !== selectedType) return false;
+          return true;
+        });
+
         if (groupActions.length === 0) return null;
 
-        const isTagHidden = hiddenTags.includes(groupKey);
-        if (isReadOnly && !isBasicGroup && isTagHidden) return null;
+        const allHiddenInGroup = groupActions.every(a => Boolean(a.isHidden));
+        const someHiddenInGroup = groupActions.some(a => Boolean(a.isHidden));
+        const visibleCountInGroup = groupActions.filter(a => !a.isHidden).length;
 
         return (
           <div key={groupKey} className="flex flex-col gap-2 mb-2">
@@ -616,28 +726,35 @@ export default function ActionsTab() {
                     </Button>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <h3 className="text-[15px] font-bold text-mirage-900 dark:text-mirage-50">
                       {groupKey}
                     </h3>
-                    {!isReadOnly && !isBasicGroup && (
+                    {role === "GM" && !isBasicGroup && (
                       <button
                         onClick={e => {
                           playClickSound();
-                          toggleTagVisibility(e, groupKey);
+                          toggleCategoryBatchVisibility(e, groupKey);
                         }}
+                        aria-label={allHiddenInGroup ? "顯示整組分類" : "隱藏整組分類"}
                         className={cn(
-                          "flex items-center justify-center p-1.5 rounded-full border transition-all shadow-sm outline-none shrink-0",
-                          isTagHidden
+                          "inline-flex items-center gap-1 px-2 py-1 rounded-full border transition-all shadow-sm outline-none shrink-0 text-[10px] font-black",
+                          allHiddenInGroup
                             ? "bg-mirage-100 dark:bg-mirage-800/80 text-mirage-400 border-mirage-200 dark:border-mirage-700"
+                            : someHiddenInGroup
+                            ? "bg-amber-500/15 text-amber-400 border-amber-500/40"
                             : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/60"
                         )}
-                        title={isTagHidden ? "顯示此分類" : "隱藏此分類"}
                       >
-                        {isTagHidden ? (
+                        {allHiddenInGroup ? (
                           <EyeClosedIcon className="size-3.5" />
                         ) : (
                           <EyeOpenIcon className="size-3.5" />
+                        )}
+                        {someHiddenInGroup && !allHiddenInGroup && (
+                          <span>
+                            {visibleCountInGroup}/{groupActions.length}
+                          </span>
                         )}
                       </button>
                     )}
@@ -712,11 +829,11 @@ export default function ActionsTab() {
                         }
                         onDelete={handleDeleteAction}
                         onUpdate={handleUpdateSingleAction}
-                        onTriggerTargetEffect={handleTriggerTargetEffect}
+                        onToggleHidden={handleToggleActionHidden}
                         onToggleFormSwitch={handleToggleFormSwitch}
-                        passiveTotals={passiveTotals}
+                        passiveTotals={effectiveStats.passiveTotals}
                         profBonus={profBonus}
-                        tokenAbilities={token.abilities}
+                        tokenAbilities={effectiveStats.effectiveAbilities}
                         role={role}
                       />
                     ))}
@@ -728,138 +845,6 @@ export default function ActionsTab() {
         );
       })}
 
-      {/* Multi-Target Healing / Temp HP / Damage Selection Modal with Half Toggle */}
-      {targetModalState && (
-        <div
-          onClick={() => setTargetModalState(null)}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-full max-w-[350px] rounded-[1.5rem] bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 p-5 shadow-2xl flex flex-col gap-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-black text-base text-mirage-900 dark:text-mirage-50">
-                {targetModalState.action.targetEffect === "heal"
-                  ? "選擇治療目標"
-                  : targetModalState.action.targetEffect === "temp_hp"
-                  ? "選擇賦予臨時生命目標"
-                  : "選擇傷害目標"}
-              </h3>
-              <button
-                onClick={() => setTargetModalState(null)}
-                className="text-mirage-400 hover:text-mirage-900 dark:hover:text-white outline-none"
-              >
-                <Cross2Icon className="size-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between bg-mirage-50 dark:bg-mirage-900 rounded-2xl p-3 border border-mirage-200 dark:border-mirage-800">
-              <div className="flex flex-col">
-                <span className="text-xs font-bold text-mirage-500">實際套用點數</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTargetModalState(prev => (prev ? { ...prev, useHalf: !prev.useHalf } : null))
-                  }
-                  className={cn(
-                    "mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border w-fit outline-none transition-colors",
-                    targetModalState.useHalf
-                      ? "bg-amber-500/20 border-amber-400 text-amber-400"
-                      : "bg-white dark:bg-mirage-950 border-mirage-200 dark:border-mirage-700 text-mirage-400"
-                  )}
-                >
-                  {targetModalState.useHalf ? "已切換半額" : "切換半額"}
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTargetModalState(prev =>
-                      prev ? { ...prev, amount: Math.max(0, prev.amount - 1) } : null
-                    )
-                  }
-                  className="w-7 h-7 rounded-full bg-white dark:bg-mirage-800 font-bold text-sm outline-none"
-                >
-                  -
-                </button>
-                <span className="text-2xl font-black text-emerald-500 w-10 text-center">
-                  {targetModalState.useHalf
-                    ? Math.floor(targetModalState.amount / 2)
-                    : targetModalState.amount}
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTargetModalState(prev =>
-                      prev ? { ...prev, amount: prev.amount + 1 } : null
-                    )
-                  }
-                  className="w-7 h-7 rounded-full bg-white dark:bg-mirage-800 font-bold text-sm outline-none"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5 max-h-52 overflow-y-auto editor-scrollbar">
-              {targetModalState.partyTokens.map(pt => {
-                const checked = targetModalState.selectedIds.has(pt.id);
-                return (
-                  <label
-                    key={pt.id}
-                    className={cn(
-                      "flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-colors",
-                      checked
-                        ? "bg-[#bb99ff]/15 border-[#bb99ff]"
-                        : "bg-mirage-50 dark:bg-mirage-900 border-transparent"
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={() => {
-                          setTargetModalState(prev => {
-                            if (!prev) return null;
-                            const next = new Set(prev.selectedIds);
-                            if (next.has(pt.id)) next.delete(pt.id);
-                            else next.add(pt.id);
-                            return { ...prev, selectedIds: next };
-                          });
-                        }}
-                      />
-                      <span className="text-xs font-bold truncate">{pt.name}</span>
-                    </div>
-                    <span className="text-[11px] font-mono font-bold text-mirage-500 shrink-0">
-                      HP {pt.hp}/{pt.maxHp}
-                      {pt.tempHp > 0 ? ` (+${pt.tempHp})` : ""}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-mirage-100 dark:border-mirage-800">
-              <Button
-                variant="ghost"
-                className="rounded-full text-xs font-bold h-8 px-4"
-                onClick={() => setTargetModalState(null)}
-              >
-                取消
-              </Button>
-              <Button
-                style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
-                className="rounded-full text-xs font-black h-8 px-6 border-none"
-                disabled={targetModalState.selectedIds.size === 0}
-                onClick={handleApplyTargetEffect}
-              >
-                套用至 {targetModalState.selectedIds.size} 名目標
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
       {/* Multi-Form Switch Selection Modal */}
       {formPickerAction && (
         <div
@@ -939,7 +924,8 @@ export default function ActionsTab() {
           </div>
         </div>
       )}
-      {/* Tag Order Modal (Excludes "基礎") */}
+
+      {/* Tag Order Modal */}
       {isEditingTagOrder && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="w-full max-w-[320px] max-h-[80vh] flex flex-col bg-mirage-50 dark:bg-mirage-950 shadow-2xl rounded-[1.5rem] animate-in zoom-in-95 border border-mirage-200 dark:border-mirage-800 overflow-hidden">

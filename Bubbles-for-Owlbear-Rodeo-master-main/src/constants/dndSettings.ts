@@ -320,6 +320,7 @@ export const BONUS_TARGET_LABELS: Record<string, string> = {
   all_damage: "所有攻擊傷害",
   ac: "護甲等級",
   initiative: "先攻檢定",
+  speed: "移動速度呎數",
   darkvision: "黑暗視覺呎數",
   all_saves: "所有豁免檢定",
   str_save: "力量豁免",
@@ -905,4 +906,151 @@ export function parseItemToActionSuggestions(name: string, desc: string = "") {
   }
 
   return suggestions;
+}
+export const SPELL_SCHOOLS: Record<string, string> = {
+  none: "無學派",
+  abjuration: "防護",
+  conjuration: "咒法",
+  divination: "預言",
+  enchantment: "附魔",
+  evocation: "塑能",
+  illusion: "幻術",
+  necromancy: "死靈",
+  transmutation: "變化"
+};
+
+export const AOE_SHAPES: Record<string, string> = {
+  none: "單體或無範圍",
+  sphere: "球體",
+  cone: "錐形",
+  line: "直線",
+  cube: "立方體",
+  cylinder: "柱體",
+  emanation: "靈光擴散"
+};
+
+export const SPELL_CASTING_TIME_LABELS: Record<string, string> = {
+  action: "主要動作",
+  bonus_action: "附贈動作",
+  reaction: "反應動作",
+  "1 minute": "1 分鐘",
+  "10 minutes": "10 分鐘",
+  "1 hour": "1 小時"
+};
+
+// Parse scroll or magic item description into suggested spell fields
+export function parseItemToSpellSuggestions(name: string, desc: string = "") {
+  const combined = `${name} ${desc}`;
+  const notes: string[] = [];
+  const result: {
+    level: number;
+    castingTime: string;
+    range: string;
+    damageDice: string;
+    damageType: string;
+    hasHit: boolean;
+    hasDamage: boolean;
+    isHealing: boolean;
+    hasSaveDc: boolean;
+    saveAbility: "str" | "dex" | "con" | "int" | "wis" | "cha";
+    isConcentration: boolean;
+    isRitual: boolean;
+    notes: string[];
+  } = {
+    level: 1,
+    castingTime: "action",
+    range: "",
+    damageDice: "",
+    damageType: "none",
+    hasHit: false,
+    hasDamage: false,
+    isHealing: false,
+    hasSaveDc: false,
+    saveAbility: "dex",
+    isConcentration: false,
+    isRitual: false,
+    notes
+  };
+
+  if (combined.includes("戲法")) {
+    result.level = 0;
+  } else {
+    const lvlMatch = combined.match(/([1-9])\s*環/);
+    if (lvlMatch) result.level = parseInt(lvlMatch[1], 10);
+  }
+
+  if (combined.includes("附贈動作")) result.castingTime = "bonus_action";
+  else if (combined.includes("反應")) result.castingTime = "reaction";
+  else if (combined.includes("10 分鐘") || combined.includes("10分鐘")) result.castingTime = "10 minutes";
+  else if (combined.includes("1 分鐘") || combined.includes("1分鐘")) result.castingTime = "1 minute";
+  else if (combined.includes("1 小時") || combined.includes("1小時")) result.castingTime = "1 hour";
+
+  if (combined.includes("專注")) {
+    result.isConcentration = true;
+    notes.push("偵測為專注法術");
+  }
+  if (combined.includes("儀式")) {
+    result.isRitual = true;
+    notes.push("偵測支援儀式施法");
+  }
+
+  const rangeMatch = combined.match(/(\d+\s*呎|觸及|自身)/);
+  if (rangeMatch) result.range = rangeMatch[1];
+
+  const diceMatch = combined.match(/(\d+d\d+)/i);
+  if (diceMatch) {
+    result.damageDice = diceMatch[1].toLowerCase();
+    result.hasDamage = true;
+  }
+
+  if (combined.includes("法術攻擊") || combined.includes("遠程攻擊") || combined.includes("近戰攻擊")) {
+    result.hasHit = true;
+  }
+
+  if (combined.includes("治療") || combined.includes("恢復生命")) {
+    result.isHealing = true;
+    result.hasDamage = true;
+    notes.push("偵測為治療類法術");
+  }
+
+  const saveMap: Record<string, "str" | "dex" | "con" | "int" | "wis" | "cha"> = {
+    力量豁免: "str",
+    敏捷豁免: "dex",
+    體質豁免: "con",
+    智力豁免: "int",
+    感知豁免: "wis",
+    魅力豁免: "cha"
+  };
+  for (const [zh, ab] of Object.entries(saveMap)) {
+    if (combined.includes(zh)) {
+      result.hasSaveDc = true;
+      result.saveAbility = ab;
+      notes.push(`偵測目標需進行${zh}`);
+      break;
+    }
+  }
+
+  const typeMap: Record<string, string> = {
+    火焰: "fire",
+    寒冷: "cold",
+    閃電: "lightning",
+    強酸: "acid",
+    毒素: "poison",
+    死靈: "necrotic",
+    光耀: "radiant",
+    力場: "force",
+    心靈: "psychic",
+    雷鳴: "thunder",
+    穿刺: "piercing",
+    揮砍: "slashing",
+    鈍擊: "bludgeoning"
+  };
+  for (const [zh, en] of Object.entries(typeMap)) {
+    if (combined.includes(zh)) {
+      result.damageType = en;
+      break;
+    }
+  }
+
+  return result;
 }

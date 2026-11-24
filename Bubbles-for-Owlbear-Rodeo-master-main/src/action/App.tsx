@@ -65,7 +65,7 @@ export default function App() {
   const [selection, setSelection] = useState<string[]>([]);
 
   const [sheetTab, setSheetTab] = useState<string>("stats");
-  const [sheetViewMode, setSheetViewMode] = useState<"list" | "grid">("list");
+  const [sheetViewMode, setSheetViewMode] = useState<"list" | "grid">("grid");
 
   // Add category filter state and long press refs
   const [categoryFilter, setCategoryFilter] = useState("all");

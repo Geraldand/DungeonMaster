@@ -9,13 +9,24 @@ import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
   HEALTH_METADATA_ID, MAX_HEALTH_METADATA_ID, TEMP_HEALTH_METADATA_ID, ARMOR_CLASS_METADATA_ID, LEVEL_METADATA_ID
 } from "@/metadataHelpers/itemMetadataIds";
-import { getAbilityModifier, getProficiencyBonus, formatModifier } from "@/dndCalculations";
+import { getAbilityModifier, getProficiencyBonus, formatModifier, getSaveBonus } from "@/dndCalculations";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { LockClosedIcon, EyeOpenIcon, EyeClosedIcon, Pencil1Icon, ChevronLeftIcon, ChevronRightIcon, GridIcon, ListBulletIcon, TextIcon, Cross2Icon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 // ▼ 從 SheetComponents 匯入 HeaderNumericInput ▼
-import { playClickSound, HeaderNumericInput, computeActivePassiveBonuses, EyeVisionIcon } from "./SheetComponents";
+import {
+  playClickSound,
+  HeaderNumericInput,
+  computeEffectiveStats,
+  EyeVisionIcon,
+  FloatingHoverCard,
+  ConcentrationIcon,
+  saveCompactMetadataArray,
+  readShardedMetadataArray,
+  upsertCompactMetadataItem,
+  removeCompactMetadataItem
+} from "./SheetComponents";
 import { TokenProvider } from "./TokenContext";
 import StatsTab from "./tabs/StatsTab";
 import ActionsTab from "./tabs/ActionsTab";
@@ -34,8 +45,10 @@ const getMetadataHash = (item: any) => {
     PLUGIN_METADATA_ID,
     getPluginId("actions"),
     getPluginId("spells"),
+    getPluginId("spellSlots"),
     getPluginId("trackers"),
     getPluginId("notes"),
+    getPluginId("journalCards"),
     getPluginId("inventory"),
     getPluginId("currency")
   ];
@@ -75,6 +88,8 @@ export default function CharacterSheetApp({
   
   // Add state for image preview modal
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [concModalOpen, setConcModalOpen] = useState(false);
+  const [concDamageInput, setConcDamageInput] = useState<string>("");
   const compendiumRef = useRef<Compendium>({ actions: {}, spells: {} });
   useEffect(() => {
     compendiumRef.current = compendium;
@@ -138,12 +153,13 @@ export default function CharacterSheetApp({
       unsubScene();
     };
   }, [tokenId]);
-
+  const COMPACT_ARRAY_KEYS = new Set(["actions", "spells", "trackers", "journalCards", "inventory"]);
   const updateTokenData = async (key: string, value: any) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
 
     const storageKey = getStorageKey(key);
+    const shouldShard = COMPACT_ARRAY_KEYS.has(key) && Array.isArray(value);
 
     setToken((prev) => {
       if (!prev) return prev;
@@ -153,7 +169,11 @@ export default function CharacterSheetApp({
         pluginMeta[key] = value;
         newMetadata[PLUGIN_METADATA_ID] = pluginMeta;
       } else {
-        newMetadata[storageKey] = value;
+        if (shouldShard) {
+          saveCompactMetadataArray(newMetadata, storageKey, value);
+        } else {
+          newMetadata[storageKey] = value;
+        }
         if (newMetadata[PLUGIN_METADATA_ID] && (newMetadata[PLUGIN_METADATA_ID] as any)[key] !== undefined) {
           const pluginMeta = { ...(newMetadata[PLUGIN_METADATA_ID] as any) };
           delete pluginMeta[key];
@@ -171,7 +191,11 @@ export default function CharacterSheetApp({
           metadata[key] = value;
           item.metadata[PLUGIN_METADATA_ID] = metadata;
         } else {
-          item.metadata[storageKey] = value;
+          if (shouldShard) {
+            saveCompactMetadataArray(item.metadata, storageKey, value);
+          } else {
+            item.metadata[storageKey] = value;
+          }
           if (item.metadata[PLUGIN_METADATA_ID] && (item.metadata[PLUGIN_METADATA_ID] as any)[key] !== undefined) {
             delete (item.metadata[PLUGIN_METADATA_ID] as any)[key];
           }
@@ -194,7 +218,11 @@ export default function CharacterSheetApp({
         if (storageKey === PLUGIN_METADATA_ID) {
           legacyMetadata[k] = v;
         } else {
-          newMetadata[storageKey] = v;
+          if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
+            saveCompactMetadataArray(newMetadata, storageKey, v);
+          } else {
+            newMetadata[storageKey] = v;
+          }
           if (legacyMetadata[k] !== undefined) delete legacyMetadata[k];
         }
       }
@@ -211,7 +239,11 @@ export default function CharacterSheetApp({
           if (storageKey === PLUGIN_METADATA_ID) {
             legacyMetadata[k] = v;
           } else {
-            item.metadata[storageKey] = v;
+            if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
+              saveCompactMetadataArray(item.metadata, storageKey, v);
+            } else {
+              item.metadata[storageKey] = v;
+            }
             if (legacyMetadata[k] !== undefined) delete legacyMetadata[k];
           }
         }
@@ -286,13 +318,8 @@ export default function CharacterSheetApp({
           const legacyArray = (item.metadata[storageKey] as any[]) || [];
           existingData = legacyArray.find(x => x.id === itemId) || {};
         }
-        item.metadata[flatKey] = { ...(existingData as object), ...updates, id: itemId };
-
-        // 【修復點】同步將 ID 寫入基礎陣列，避免 OBR 讀取時遺漏該 ID
-        const baseArray = (item.metadata[storageKey] as any[]) || [];
-        if (!baseArray.some(x => x.id === itemId)) {
-          item.metadata[storageKey] = [...baseArray, { id: itemId }];
-        }
+        const mergedItem = { ...(existingData as object), ...updates, id: itemId };
+        upsertCompactMetadataItem(item.metadata, storageKey, mergedItem);
       }
     });
   };
@@ -342,7 +369,7 @@ export default function CharacterSheetApp({
         currentArray.splice(targetIndex, 1);
         newMetadata[storageKey] = currentArray;
       }
-      newMetadata[flatKey] = undefined; 
+      delete newMetadata[flatKey];
 
       // Remove from legacy array to ensure old items are fully deleted
       if (newMetadata[PLUGIN_METADATA_ID]) {
@@ -365,16 +392,8 @@ export default function CharacterSheetApp({
     // Write to OBR SDK
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
-        // Remove from new isolated array
-        const currentArray = [...((item.metadata[storageKey] as any[]) || [])];
-        const targetIndex = currentArray.findIndex(x => x.id === itemId);
-        if (targetIndex !== -1) {
-          currentArray.splice(targetIndex, 1);
-          item.metadata[storageKey] = currentArray;
-        }
-        item.metadata[flatKey] = undefined;
+        removeCompactMetadataItem(item.metadata, storageKey, itemId);
 
-        // Remove from legacy array
         const legacyMetadata = (item.metadata[PLUGIN_METADATA_ID] as any) || {};
         if (legacyMetadata[key]) {
           const legacyArray = [...legacyMetadata[key]];
@@ -396,8 +415,47 @@ export default function CharacterSheetApp({
   const isReadOnly = role === "PLAYER" && sheetPermission === "readonly";
   const profBonus = getProficiencyBonus(token.level);
   const imageUrl = (token.item as any).image?.url;
-  const passiveTotals = computeActivePassiveBonuses(token.actions || []);
-  const initiativeTotal = getAbilityModifier(token.abilities.dex) + passiveTotals.initiative;
+  const exhaustionLevel = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
+  const effectiveStats = computeEffectiveStats(
+    token.abilities,
+    token.armorClass,
+    token.actions || [],
+    token.spells || [],
+    exhaustionLevel
+  );
+  const { passiveTotals, effectiveAbilities, effectiveAC, baseAC, acBreakdown } = effectiveStats;
+  const initiativeTotal = getAbilityModifier(effectiveAbilities.dex) + passiveTotals.initiative;
+  const hasAcModifier = effectiveAC !== baseAC;
+  const headerDarkvision = Math.max(
+    Number(rawMetadata.characterTraits?.darkvision) || 0,
+    passiveTotals.darkvision || 0
+  );
+  const concentratingSpell = (token.spells || []).find(s => s.isConcentration && s.isConcentrating);
+  const concConSave =
+    getSaveBonus("con", effectiveAbilities, token.saves, token.level) +
+    passiveTotals.all_saves +
+    passiveTotals.saves.con;
+  const parsedIncomingDmg = Math.max(0, parseInt(concDamageInput, 10) || 0);
+  const computedConcDc = Math.max(10, Math.floor(parsedIncomingDmg / 2));
+
+  const endConcentrationFromHeader = async () => {
+    playClickSound();
+    const spellsKey = getPluginId("spells");
+    await OBR.scene.items.updateItems([tokenId], items => {
+      if (items.length === 0) return;
+      const item = items[0];
+      const fullList = readShardedMetadataArray<CustomSpell>(item.metadata, spellsKey);
+      const nextList = fullList.map(sp => {
+        if (!sp.isConcentrating) return sp;
+        const next = { ...sp, isConcentrating: false };
+        delete next.activeCastLevel;
+        return next;
+      });
+      saveCompactMetadataArray(item.metadata, spellsKey, nextList);
+    });
+    setConcModalOpen(false);
+    setConcDamageInput("");
+  };
 
   if (role === "PLAYER" && (sheetPermission === "hidden" || sheetPermission === "name_only")) {
     return (
@@ -429,6 +487,7 @@ export default function CharacterSheetApp({
     updateCompendiumData,
     updateTokenArrayItem,
     updateTokenObjectKey,
+    
     // 記得加進來：
     deleteTokenArrayItem, 
   };
@@ -456,13 +515,10 @@ export default function CharacterSheetApp({
                   
                   {/* ▼ 將遺失的熟練加值補回 ▼ */}
                   <span className="ml-0.5 text-primary dark:text-primary-dark">熟練 +{profBonus}</span>
-                  {passiveTotals.darkvision > 0 && (
-                    <span
-                      title="黑暗視覺距離"
-                      className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 text-[10px] font-black"
-                    >
+                  {headerDarkvision > 0 && (
+                    <span className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 text-[10px] font-black">
                       <EyeVisionIcon className="size-3" />
-                      <span>{passiveTotals.darkvision} 呎</span>
+                      <span>{headerDarkvision} 呎</span>
                     </span>
                   )}
                   
@@ -482,13 +538,16 @@ export default function CharacterSheetApp({
                 <span
                   className={cn(
                     "font-black",
-                    passiveTotals.initiative !== 0
+                    passiveTotals.initiative !== 0 || effectiveStats.overriddenAbilities.dex
                       ? "text-[#bb99ff]"
                       : "text-primary dark:text-primary-dark"
                   )}
                 >
                   {formatModifier(initiativeTotal)}
                 </span>
+                {passiveTotals.advantageTargets.initiative && (
+                  <span className="text-[10px] font-black text-emerald-400">優</span>
+                )}
               </Button>
               {role === "GM" && (
                 <Button size="icon" variant="ghost" onClick={async () => { 
@@ -576,24 +635,93 @@ export default function CharacterSheetApp({
               <HeaderNumericInput isReadOnly={isReadOnly} value={token.tempHealth} onSave={(val: number) => updateTokenData(TEMP_HEALTH_METADATA_ID, val)} className={cn("w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0", isReadOnly ? "focus:ring-0" : "focus:ring-1 focus:ring-emerald-300")} />
             </div>
             {!isReadOnly && (
-              <div className="flex flex-col items-center bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-2xl py-1 px-2">
-                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">
-                  護甲 AC
-                  {passiveTotals.ac !== 0 && (
-                    <span className="ml-1 text-[#bb99ff] font-black">
-                      ({formatModifier(passiveTotals.ac)})
-                    </span>
-                  )}
-                </span>
-                <HeaderNumericInput
-                  isReadOnly={isReadOnly}
-                  value={token.armorClass}
-                  onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)}
-                  className="w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300"
-                />
-              </div>
+              <FloatingHoverCard
+                className="w-full block"
+                cardWidth={210}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 mb-0.5 flex items-center justify-between">
+                      <span>護甲組成明細</span>
+                      <span>{effectiveAC}</span>
+                    </div>
+                    {acBreakdown.map((item, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                        <span className="text-gray-300 truncate">{item.label}</span>
+                        <span className="text-white shrink-0 font-mono">{item.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                }
+              >
+                <div className="w-full flex flex-col items-center bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-2xl py-1 px-2">
+                  <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">
+                    護甲 AC
+                  </span>
+                  <div className="flex items-center justify-center gap-1">
+                    {hasAcModifier && (
+                      <span className="text-sm font-black text-[#bb99ff] px-1">
+                        {effectiveAC}
+                      </span>
+                    )}
+                    <HeaderNumericInput
+                      isReadOnly={isReadOnly}
+                      value={token.armorClass}
+                      onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)}
+                      className={cn(
+                        "h-6 text-center text-xs font-bold rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300",
+                        hasAcModifier
+                          ? "w-8 bg-mirage-200/70 dark:bg-mirage-950/70 text-mirage-400 line-through opacity-75"
+                          : "w-10 bg-white dark:bg-mirage-950"
+                      )}
+                    />
+                  </div>
+                </div>
+              </FloatingHoverCard>
             )}
           </div>
+
+          {concentratingSpell && (
+            <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/45 animate-in fade-in">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setConcDamageInput("");
+                  setConcModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 min-w-0 flex-1 text-left outline-none"
+              >
+                <ConcentrationIcon className="size-3.5 text-emerald-400 shrink-0 animate-pulse" />
+                <span className="text-xs font-black text-emerald-300 truncate">
+                  專注：{concentratingSpell.name}
+                  {concentratingSpell.activeCastLevel ? `・${concentratingSpell.activeCastLevel}環` : ""}
+                </span>
+              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setConcDamageInput("");
+                    setConcModalOpen(true);
+                  }}
+                  className="px-2.5 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-black outline-none"
+                >
+                  檢定 {formatModifier(concConSave)}
+                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={endConcentrationFromHeader}
+                    aria-label="結束專注"
+                    className="w-5 h-5 rounded-full bg-black/20 hover:bg-rose-500 text-gray-200 flex items-center justify-center outline-none"
+                  >
+                    <Cross2Icon className="size-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 狀態綁定 */}
@@ -651,6 +779,71 @@ export default function CharacterSheetApp({
             >
               <Cross2Icon className="size-4" />
             </Button>
+          </div>
+        </div>
+      )}
+
+      {concModalOpen && concentratingSpell && (
+        <div
+          onClick={() => setConcModalOpen(false)}
+          className="fixed inset-0 z-[180] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-[320px] rounded-3xl bg-white dark:bg-mirage-950 border border-emerald-400/40 p-4 shadow-2xl flex flex-col gap-3 animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <ConcentrationIcon className="size-4 text-emerald-400 shrink-0" />
+                <h3 className="text-sm font-black truncate">{concentratingSpell.name}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConcModalOpen(false)}
+                className="text-mirage-400 hover:text-white outline-none"
+              >
+                <Cross2Icon className="size-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+                <span className="text-[11px] font-black text-rose-400 shrink-0">受傷</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={concDamageInput}
+                  onChange={e => setConcDamageInput(e.target.value)}
+                  placeholder="輸入傷害"
+                  className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
+                />
+              </div>
+              <div className="h-9 px-3.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-xs font-black text-emerald-300 font-mono shrink-0">
+                DC {computedConcDc}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  rollDice("1d20", concConSave, `維持專注 DC ${computedConcDc}`);
+                }}
+                className="w-full h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all outline-none shadow-sm"
+              >
+                擲體質豁免 {formatModifier(concConSave)}
+              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={endConcentrationFromHeader}
+                  className="w-full h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-400/35 font-black text-xs transition-all outline-none"
+                >
+                  豁免失敗・結束專注
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
