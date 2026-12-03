@@ -18,6 +18,7 @@ import {
 } from "./compoundItemHelpers";
 import { getOriginAndBounds } from "./mathHelpers";
 import { getTokenStats } from "../metadataHelpers/itemMetadataHelpers";
+import { getMergedArray } from "../metadataHelpers/metadataHelpers";
 import { getName, NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
 import { Settings } from "@/metadataHelpers/settingMetadataHelpers";
 import getGlobalSettings from "./getGlobalSettings";
@@ -122,7 +123,7 @@ async function startCallbacks() {
     OBR.broadcast.onMessage(SHOP_EVENT_CHANNEL, async (message) => {
       const data = message.data as any;
       if (!data || !data.success) return;
-      
+
       const myConnectionId = await OBR.player.getConnectionId();
       if (data.targetConnectionId && data.targetConnectionId !== myConnectionId) return;
 
@@ -138,11 +139,12 @@ async function startCallbacks() {
           const invKey = getPluginId("inventory");
           const currKey = getPluginId("currency");
 
-          const inventory = (item.metadata[invKey] || legacyMetadata.inventory || []) as any[];
+          // Merge sharded flat keys and legacy data before mutating
+          const inventory = getMergedArray<any>(item, invKey, "inventory");
           const currency = (item.metadata[currKey] || legacyMetadata.currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }) as any;
 
-          let newInventory = [...inventory];
-          let newCurrency = { ...currency };
+          const newInventory = [...inventory];
+          const newCurrency = { ...currency };
 
           if (data.type === "PURCHASE_RESPONSE" || data.type === "LOOT_RESPONSE") {
             if (data.type === "PURCHASE_RESPONSE") {
@@ -156,7 +158,7 @@ async function startCallbacks() {
                 (newCurrency.pp || 0) * 1000
               );
               totalTokenCP = Math.max(0, totalTokenCP - costInCP);
-              
+
               newCurrency.cp = totalTokenCP % 10;
               const rem1 = Math.floor(totalTokenCP / 10);
               newCurrency.sp = rem1 % 10;
@@ -166,14 +168,13 @@ async function startCallbacks() {
               newCurrency.pp = 0;
             }
 
-            // Only add physical items to inventory; service items only deduct currency
             if (data.item) {
               const incomingCost = data.type === "PURCHASE_RESPONSE" ? data.cost : data.item.cost;
               const existingIdx = newInventory.findIndex(
                 i => i.name === data.item.name && Number(i.cost || 0) === Number(incomingCost || 0)
               );
               if (existingIdx !== -1) {
-                newInventory[existingIdx] = { 
+                newInventory[existingIdx] = {
                   ...newInventory[existingIdx],
                   cost: incomingCost,
                   imageUrl: data.item.imageUrl || newInventory[existingIdx].imageUrl,
@@ -181,7 +182,6 @@ async function startCallbacks() {
                   quantity: newInventory[existingIdx].quantity + data.quantity,
                   addedAt: Date.now()
                 };
-                item.metadata[`${invKey}_${newInventory[existingIdx].id}`] = newInventory[existingIdx];
               } else {
                 const newItem = {
                   ...data.item,
@@ -191,7 +191,6 @@ async function startCallbacks() {
                   addedAt: Date.now()
                 };
                 newInventory.push(newItem);
-                item.metadata[`${invKey}_${newItem.id}`] = newItem;
               }
             }
           } else if (data.type === "SELL_RESPONSE") {
@@ -216,16 +215,28 @@ async function startCallbacks() {
             if (existingIdx !== -1) {
               newInventory[existingIdx].quantity -= data.quantity;
               if (newInventory[existingIdx].quantity <= 0) {
-                delete item.metadata[`${invKey}_${data.itemId}`];
                 newInventory.splice(existingIdx, 1);
-              } else {
-                item.metadata[`${invKey}_${data.itemId}`] = newInventory[existingIdx];
               }
             }
           }
 
-          item.metadata[invKey] = newInventory;
+          // Write compact ID stubs into main key and full items into isolated flat keys
+          const nextIds = new Set(newInventory.map(x => x.id));
+          const prefix = `${invKey}_`;
+          for (const key of Object.keys(item.metadata)) {
+            if (key.startsWith(prefix)) {
+              const idPart = key.slice(prefix.length);
+              if (!nextIds.has(idPart)) delete item.metadata[key];
+            }
+          }
+          const stubs: Array<{ id: string }> = [];
+          for (const entry of newInventory) {
+            item.metadata[`${invKey}_${entry.id}`] = entry;
+            stubs.push({ id: entry.id });
+          }
+          item.metadata[invKey] = stubs;
           item.metadata[currKey] = newCurrency;
+
           if (legacyMetadata.inventory) delete legacyMetadata.inventory;
           if (legacyMetadata.currency) delete legacyMetadata.currency;
           item.metadata[pluginId] = legacyMetadata;
@@ -401,6 +412,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             i.text = idl.text;
             i.position = idl.position;
             i.visible = idl.visible;
+            i.zIndex = idl.zIndex;
           } else if (item.type === "CURVE" && ideal.type === "CURVE") {
             const i = item as Curve;
             const idl = ideal as Curve;
@@ -408,6 +420,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             i.style = idl.style;
             i.position = idl.position;
             i.visible = idl.visible;
+            i.zIndex = idl.zIndex;
           } else if (item.type === "LABEL" && ideal.type === "LABEL") {
             const i = item as Label;
             const idl = ideal as Label;
@@ -415,6 +428,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             i.position = idl.position;
             i.style = idl.style;
             i.visible = idl.visible;
+            i.zIndex = idl.zIndex;
           } else if (item.type === "SHAPE" && ideal.type === "SHAPE") {
             const i = item as Shape;
             const idl = ideal as Shape;
@@ -423,6 +437,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             i.style = idl.style;
             i.position = idl.position;
             i.visible = idl.visible;
+            i.zIndex = idl.zIndex;
           }
         }
       }

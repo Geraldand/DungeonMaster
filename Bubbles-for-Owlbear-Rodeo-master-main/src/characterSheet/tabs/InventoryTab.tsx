@@ -9,7 +9,6 @@ import {
   Pencil1Icon,
   TrashIcon,
   ChevronDownIcon,
-  DragHandleDots2Icon,
   UploadIcon,
   DownloadIcon,
   Cross2Icon,
@@ -17,7 +16,13 @@ import {
 } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { InventoryItem, Currency } from "@/metadataHelpers/TokenType";
-import { playClickSound, SyncInput, INVENTORY_CATEGORIES } from "../SheetComponents";
+import {
+  playClickSound,
+  SyncInput,
+  INVENTORY_CATEGORIES,
+  readShardedMetadataArray,
+  saveCompactMetadataArray
+} from "../SheetComponents";
 import {
   DndContext,
   closestCenter,
@@ -285,17 +290,11 @@ export default function InventoryTab() {
   };
 
   const handleSaveItem = (itemData: InventoryItem) => {
-    const updatedInventory = [...inventory];
-    if (itemData.id) {
-      const idx = updatedInventory.findIndex(i => i.id === itemData.id);
-      if (idx !== -1) updatedInventory[idx] = itemData;
-      else updatedInventory.push(itemData);
-    } else {
-      itemData.id = Date.now().toString() + Math.random().toString(36).substring(2, 7);
-      updatedInventory.push(itemData);
-    }
-    updateTokenData("inventory", updatedInventory);
-    updateTokenArrayItem("inventory", itemData.id, itemData);
+    const finalItem: InventoryItem = {
+      ...itemData,
+      id: itemData.id || Date.now().toString() + Math.random().toString(36).substring(2, 7)
+    };
+    updateTokenArrayItem("inventory", finalItem.id, finalItem);
     setAddingItem(null);
     setEditingId(null);
   };
@@ -395,39 +394,46 @@ export default function InventoryTab() {
         const target = items[0];
         const invKey = getPluginId("inventory");
         const targetMeta = (target.metadata[PLUGIN_METADATA_ID] as any) || {};
-        const rawInv = target.metadata[invKey] || targetMeta.inventory || [];
-        const targetInvList = Array.isArray(rawInv) ? [...rawInv] : [];
+        const shardedList = readShardedMetadataArray<InventoryItem>(target.metadata, invKey);
+        const targetInvList: InventoryItem[] =
+          shardedList.length > 0
+            ? shardedList
+            : Array.isArray(targetMeta.inventory)
+            ? [...targetMeta.inventory]
+            : [];
 
-        const existingIdx = targetInvList.findIndex((i: any) => i.name === itemToTransfer.name);
+        const existingIdx = targetInvList.findIndex(i => i.name === itemToTransfer.name);
         if (existingIdx !== -1) {
-          const updatedItem = {
+          targetInvList[existingIdx] = {
             ...targetInvList[existingIdx],
             quantity: targetInvList[existingIdx].quantity + transferQty,
             addedAt: Date.now()
           };
-          targetInvList[existingIdx] = updatedItem;
-          target.metadata[`${invKey}_${updatedItem.id}`] = updatedItem;
         } else {
-          const newEntry = {
+          targetInvList.push({
             ...itemToTransfer,
-            id: Date.now().toString(),
+            id: Date.now().toString() + Math.random().toString(36).substring(2, 6),
             quantity: transferQty,
             addedAt: Date.now()
-          };
-          targetInvList.push(newEntry);
-          target.metadata[`${invKey}_${newEntry.id}`] = newEntry;
+          });
         }
 
-        target.metadata[invKey] = targetInvList;
+        saveCompactMetadataArray(target.metadata, invKey, targetInvList);
+        if (targetMeta.inventory) {
+          delete targetMeta.inventory;
+          target.metadata[PLUGIN_METADATA_ID] = targetMeta;
+        }
       });
 
       const remainingQty = itemToTransfer.quantity - transferQty;
       if (remainingQty <= 0) {
         deleteTokenArrayItem("inventory", transferringItem);
       } else {
-        updateTokenArrayItem("inventory", transferringItem, { quantity: remainingQty });
+        updateTokenArrayItem("inventory", transferringItem, {
+          ...itemToTransfer,
+          quantity: remainingQty
+        });
       }
-
       setTransferringItem(null);
     } catch (error) {
       setTransferError("轉移失敗，找不到目標對象。");

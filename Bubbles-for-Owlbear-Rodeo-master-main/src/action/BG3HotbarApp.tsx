@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import OBR from "@owlbear-rodeo/sdk";
-import Token, { CustomAction, CustomSpell, ActionType } from "@/metadataHelpers/TokenType";
+import Token, { CustomAction, ActionType } from "@/metadataHelpers/TokenType";
 import { parseItems, DEFAULT_ACTIONS } from "@/metadataHelpers/itemMetadataHelpers";
 import { getName } from "@/metadataHelpers/nameHelpers";
 import { getAbilityModifier, getProficiencyBonus, formatModifier } from "@/dndCalculations";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { getPluginId } from "@/getPluginId";
 import { Cross1Icon, DragHandleDots2Icon } from "@radix-ui/react-icons";
-import { ACTION_ORDER_METADATA_ID, SPELL_SLOTS_METADATA_ID } from "@/metadataHelpers/itemMetadataIds";
+import { ACTION_ORDER_METADATA_ID } from "@/metadataHelpers/itemMetadataIds";
 
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
@@ -108,10 +108,22 @@ export default function BG3HotbarApp({ tokenId }: { tokenId: string }) {
     });
   };
 
-  const updateSpellSlots = (level: number, max: number, current: number) => {
+  const updateSpellSlots = async (level: number, max: number, current: number) => {
     if (!token) return;
-    if (max < 0) max = 0; if (current < 0) current = 0; if (current > max) current = max;
-    updateTokenData(SPELL_SLOTS_METADATA_ID, { ...token.spellSlots, [level]: { max, current } });
+    if (max < 0) max = 0;
+    if (current < 0) current = 0;
+    if (current > max) current = max;
+    const nextEntry = { max, current };
+    const nextSlots = { ...token.spellSlots, [level]: nextEntry };
+    setToken((prev) => (prev ? { ...prev, spellSlots: nextSlots } : prev));
+    const slotsKey = getPluginId("spellSlots");
+    await OBR.scene.items.updateItems([tokenId], (items) => {
+      for (const item of items) {
+        item.metadata[`${slotsKey}_${level}`] = nextEntry;
+        const base = (item.metadata[slotsKey] as Record<string, any>) || {};
+        item.metadata[slotsKey] = { ...base, [level]: nextEntry };
+      }
+    });
   };
 
   const displayActions = useMemo(() => {

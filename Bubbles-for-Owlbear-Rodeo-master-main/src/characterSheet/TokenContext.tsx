@@ -1,5 +1,7 @@
+// File: src/characterSheet/TokenContext.tsx
 import React, { createContext, useContext } from "react";
 import Token, { CustomAction, CustomSpell } from "@/metadataHelpers/TokenType";
+import { CampaignSettings } from "@/metadataHelpers/settingMetadataHelpers";
 
 export interface TokenStateContextType {
   token: Token;
@@ -9,6 +11,8 @@ export interface TokenStateContextType {
   isReadOnly: boolean;
   profBonus: number;
   viewMode: "list" | "grid";
+  campaignSettings: CampaignSettings;
+  syncGroupId: string;
 }
 
 export interface TokenDispatchContextType {
@@ -16,9 +20,10 @@ export interface TokenDispatchContextType {
   updateTokenData: (key: string, value: unknown) => Promise<void>;
   updateMultipleTokenData: (updates: Record<string, unknown>) => Promise<void>;
   updateCompendiumData: (type: "actions" | "spells", data: CustomAction | CustomSpell) => Promise<void>;
+  updateTokenArrayItem: (key: string, itemId: string, updates: Record<string, unknown>) => Promise<void>;
   updateTokenObjectKey: (storageKey: string, key: string | number, value: unknown) => Promise<void>;
-  // 加入這一行：
   deleteTokenArrayItem: (storageKey: string, itemId: string) => Promise<void>;
+  syncToGroup: (mutator: (item: any) => void) => Promise<number>;
 }
 
 const TokenStateContext = createContext<TokenStateContextType | undefined>(undefined);

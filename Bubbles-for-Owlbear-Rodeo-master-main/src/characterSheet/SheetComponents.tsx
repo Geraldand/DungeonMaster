@@ -1,7 +1,6 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import OBR from "@owlbear-rodeo/sdk";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
@@ -30,6 +29,7 @@ import {
   SPELL_CASTING_TIME_LABELS
 } from "@/constants/dndSettings";
 import { CroppedImage, LightboxOverlay } from "./ImageCropper";
+import { EmbersEffectPicker } from "./EmbersEffectPicker";
 import {
   CustomAction,
   CustomSpell,
@@ -149,7 +149,7 @@ export const SettingsSliderIcon = ({ className = "size-3.5" }: { className?: str
   </svg>
 );
 
-// Viewport-safe portal tooltip card that never gets clipped by overflow containers
+// Viewport-safe portal tooltip card that measures real dimensions and clamps inside screen bounds
 export function FloatingHoverCard({
   children,
   content,
@@ -162,35 +162,56 @@ export function FloatingHoverCard({
   cardWidth?: number;
 }) {
   const triggerRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean }>({
+  const [coords, setCoords] = useState<{ top: number; left: number; ready: boolean }>({
     top: 0,
     left: 0,
-    placeAbove: false
+    ready: false
   });
 
-  const updatePosition = () => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const pad = 10;
-    const width = Math.min(cardWidth, window.innerWidth - pad * 2);
+  const clampAndPosition = () => {
+    const triggerEl = triggerRef.current;
+    if (!triggerEl) return;
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const pad = 8;
+    const gap = 8;
 
-    let left = rect.left + rect.width / 2 - width / 2;
+    const cardRect = cardRef.current?.getBoundingClientRect();
+    const width = cardRect?.width || Math.min(cardWidth, window.innerWidth - pad * 2);
+    const height = cardRect?.height || 160;
+
+    let left = triggerRect.left + triggerRect.width / 2 - width / 2;
     if (left < pad) left = pad;
     if (left + width > window.innerWidth - pad) {
       left = Math.max(pad, window.innerWidth - width - pad);
     }
 
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const placeAbove = spaceBelow < 170 && rect.top > 170;
-    const top = placeAbove ? rect.top - 8 : rect.bottom + 8;
+    const spaceBelow = window.innerHeight - triggerRect.bottom - pad;
+    const spaceAbove = triggerRect.top - pad;
+    let top: number;
 
-    setCoords({ top, left, placeAbove });
+    if (spaceBelow >= height + gap) {
+      top = triggerRect.bottom + gap;
+    } else if (spaceAbove >= height + gap) {
+      top = triggerRect.top - height - gap;
+    } else if (spaceAbove > spaceBelow) {
+      top = Math.max(pad, triggerRect.top - height - gap);
+    } else {
+      top = Math.min(window.innerHeight - height - pad, triggerRect.bottom + gap);
+    }
+
+    top = Math.max(pad, Math.min(top, Math.max(pad, window.innerHeight - height - pad)));
+    setCoords({ top, left, ready: true });
   };
 
+  useLayoutEffect(() => {
+    if (!visible) return;
+    clampAndPosition();
+  }, [visible, content, cardWidth]);
+
   const handleEnter = () => {
-    updatePosition();
+    setCoords((prev) => ({ ...prev, ready: false }));
     setVisible(true);
   };
 
@@ -206,14 +227,15 @@ export function FloatingHoverCard({
         content &&
         createPortal(
           <div
+            ref={cardRef}
             style={{
               position: "fixed",
               top: coords.top,
               left: coords.left,
-              width: Math.min(cardWidth, window.innerWidth - 20),
-              transform: coords.placeAbove ? "translateY(-100%)" : "none"
+              width: Math.min(cardWidth, window.innerWidth - 16),
+              visibility: coords.ready ? "visible" : "hidden"
             }}
-            className="z-[99999] pointer-events-none rounded-2xl bg-[#2d3143] text-gray-100 border border-white/15 shadow-2xl p-3 text-xs leading-relaxed animate-in fade-in duration-100"
+            className="z-[99999] pointer-events-none rounded-2xl bg-[#2d3143] text-gray-100 border border-white/15 shadow-2xl p-3 text-xs leading-relaxed max-h-[75vh] overflow-y-auto editor-scrollbar"
           >
             {content}
           </div>,
@@ -601,120 +623,27 @@ export function SyncTextArea({ value, onSave, isReadOnly, className, placeholder
 
 export const castEmbersSpell = async (embersId?: string, variants: Record<string, any> = {}) => {
   if (!embersId) return;
-  await OBR.player.setMetadata({
-    "eu.armindo.embers/selected-spell": embersId,
-    "eu.armindo.embers/spell-parameters": variants
-  });
-  await OBR.tool.activateTool("eu.armindo.embers/effect-tool");
+  try {
+    await OBR.player.setMetadata({
+      "eu.armindo.embers/selected-spell": embersId,
+      "eu.armindo.embers/spell-parameters": variants,
+    });
+    await OBR.tool.activateTool("eu.armindo.embers/effect-tool");
+  } catch (err) {
+    console.warn("Failed to activate Embers effect tool:", err);
+  }
 };
 
-export function useEmbersSpells() {
-  const [spells, setSpells] = useState<any[]>([]);
-  useEffect(() => {
-    let isMounted = true;
-    const load = async () => {
-      const meta = await OBR.scene.getMetadata();
-      if (isMounted) setSpells((meta["com.battle-system.smoke/spell-index"] as any[]) || []);
-    };
-    load();
-    const unsub = OBR.scene.onMetadataChange((meta) => {
-      if (isMounted) setSpells((meta["com.battle-system.smoke/spell-index"] as any[]) || []);
-    });
-    return () => { isMounted = false; unsub(); };
-  }, []);
-  return spells;
+export function EmbersSelector({ form, setForm }: { form: any; setForm: (f: any) => void }) {
+  return <EmbersEffectPicker form={form} setForm={setForm} />;
 }
 
-export function EmbersSelector({ form, setForm }: { form: any, setForm: (f: any) => void }) {
-  const embersSpells = useEmbersSpells();
-  const selectedSpell = embersSpells.find((s: any) => s.id === form.embersId);
-
-  const handleSpellChange = (newSpellId: string) => {
-    if (newSpellId === "none") {
-      setForm({ ...form, embersId: undefined, embersVariants: {} });
-      return;
-    }
-    const spell = embersSpells.find((s: any) => s.id === newSpellId);
-    const defaults: Record<string, any> = {};
-    if (spell?.parameters) {
-      spell.parameters.forEach((p: any) => {
-        if (p.defaultValue !== undefined) defaults[p.id] = p.defaultValue;
-      });
-    }
-    setForm({ ...form, embersId: newSpellId, embersVariants: defaults });
-  };
-
-  const translateParamName = (name: string) => {
-    const dict: Record<string, string> = {
-      "Color": "顏色",
-      "Radius (in cells)": "半徑範圍 (格)",
-      "Transparency": "透明度",
-      "Weapon variant": "武器樣式",
-      "Type": "類型",
-      "Size": "大小",
-      "Speed": "速度",
-      "Direction": "方向",
-      "Distance": "距離",
-      "Length": "長度",
-      "Width": "寬度"
-    };
-    return dict[name] || name;
-  };
-
-  return (
-    <div className="flex flex-col bg-mirage-50/30 dark:bg-mirage-900/20 border border-mirage-200/50 dark:border-mirage-800/40 rounded-xl overflow-hidden mb-2 shadow-sm animate-in fade-in zoom-in-95">
-      <div className="flex h-9 items-center bg-transparent transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30">
-        <div className="flex items-center px-3 shrink-0">
-          <span className="text-[10px] font-bold text-mirage-500">特效</span>
-        </div>
-        <div className="flex-1 min-w-0 border-l border-mirage-200/50 dark:border-mirage-800/40 h-full">
-          <Select value={form.embersId || "none"} onValueChange={handleSpellChange}>
-            <SelectTrigger className="w-full h-full border-none bg-transparent shadow-none focus:ring-0 text-xs font-bold outline-none pl-3 truncate"><SelectValue placeholder="無特效" /></SelectTrigger>
-            <SelectContent position="popper" sideOffset={4} className="max-h-[200px] overflow-y-auto rounded-xl z-[9999]">
-              <SelectItem value="none" className="rounded-lg text-xs">無特效</SelectItem>
-              {embersSpells.map((s: any) => <SelectItem key={s.id} value={s.id} className="rounded-lg text-xs">{s.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {selectedSpell?.parameters && selectedSpell.parameters.length > 0 && (
-        <div className="flex flex-col divide-y divide-mirage-200/40 dark:divide-mirage-800/40 bg-black/5 dark:bg-black/10 border-t border-mirage-200/50 dark:border-mirage-800/40">
-          {selectedSpell.parameters.map((p: any) => {
-            const currentValue = form.embersVariants?.[p.id] ?? p.defaultValue;
-            return (
-              <div key={p.id} className="flex h-8 items-center px-3 transition-colors focus-within:bg-mirage-100/50 dark:focus-within:bg-mirage-800/30">
-                <span className="text-[10px] font-bold text-mirage-500 shrink-0 w-[90px] truncate pr-2" title={p.name}>
-                  {translateParamName(p.name)}
-                </span>
-
-                <div className="flex-1 min-w-0 h-full flex items-center justify-end">
-                  {p.type === "options" && (
-                    <Select value={currentValue || ""} onValueChange={v => setForm({ ...form, embersVariants: { ...form.embersVariants, [p.id]: v } })}>
-                      <SelectTrigger className="w-full h-full border-none bg-transparent shadow-none focus:ring-0 text-[10px] font-bold outline-none px-0 text-right justify-end [&>span]:truncate"><SelectValue /></SelectTrigger>
-                      <SelectContent position="popper" sideOffset={4} className="max-h-[160px] overflow-y-auto rounded-xl z-[9999]">
-                        {p.content?.map((opt: any) => <SelectItem key={opt.value} value={opt.value} className="rounded-lg text-[10px]">{opt.label}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  )}
-
-                  {p.type === "number" && (
-                    <input type="number" value={currentValue || 0} onChange={e => setForm({ ...form, embersVariants: { ...form.embersVariants, [p.id]: Number(e.target.value) } })} className="w-full h-full bg-transparent px-0 text-right text-[11px] font-bold outline-none text-mirage-900 dark:text-mirage-50 [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none" />
-                  )}
-
-                  {p.type === "boolean" && (
-                    <div className="flex items-center justify-end h-full w-full">
-                      <Checkbox checked={!!currentValue} onCheckedChange={chk => setForm({ ...form, embersVariants: { ...form.embersVariants, [p.id]: !!chk } })} className="w-3.5 h-3.5 rounded-full border-mirage-300 dark:border-mirage-700 data-[state=checked]:bg-[#bb99ff] data-[state=checked]:border-[#bb99ff] data-[state=checked]:text-[#0f172a]" />
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
+async function getSafeViewportSize(): Promise<[number, number]> {
+  const [vw, vh] = await Promise.all([
+    OBR.viewport.getWidth().catch(() => 1120),
+    OBR.viewport.getHeight().catch(() => 740),
+  ]);
+  return [vw || 1120, vh || 740];
 }
 
 export function SmoothSlider({ t, isReadOnly, updateTokenArrayItem }: any) {
@@ -781,8 +710,13 @@ export interface PassiveBonusSummary {
   ranged_hit: number;
   melee_damage: number;
   ranged_damage: number;
+  meleeHitSources: AcBreakdownItem[];
+  rangedHitSources: AcBreakdownItem[];
+  meleeDamageSources: AcBreakdownItem[];
+  rangedDamageSources: AcBreakdownItem[];
   ac: number;
   initiative: number;
+  initiativeSources: AcBreakdownItem[];
   speedBonus: number;
   speedSources: AcBreakdownItem[];
   exhaustionLevel: number;
@@ -793,6 +727,8 @@ export interface PassiveBonusSummary {
   truesight: number;
   all_saves: number;
   saves: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", number>;
+  allSaveSources: AcBreakdownItem[];
+  saveSources: Record<"str" | "dex" | "con" | "int" | "wis" | "cha", AcBreakdownItem[]>;
   all_skills: number;
   skills: Record<string, number>;
   allSkillSources: AcBreakdownItem[];
@@ -838,8 +774,13 @@ export function computeActivePassiveBonuses(
     ranged_hit: 0,
     melee_damage: 0,
     ranged_damage: 0,
+    meleeHitSources: [],
+    rangedHitSources: [],
+    meleeDamageSources: [],
+    rangedDamageSources: [],
     ac: 0,
     initiative: 0,
+    initiativeSources: [],
     speedBonus: 0,
     speedSources: [],
     exhaustionLevel: exhLevel,
@@ -850,6 +791,8 @@ export function computeActivePassiveBonuses(
     truesight: 0,
     all_saves: 0,
     saves: { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 },
+    allSaveSources: [],
+    saveSources: { str: [], dex: [], con: [], int: [], wis: [], cha: [] },
     all_skills: 0,
     skills: {},
     allSkillSources: [],
@@ -871,15 +814,24 @@ export function computeActivePassiveBonuses(
     activeConditionImmunities: []
   };
 
+  const formatSourceDetail = (val: number, adv: boolean) =>
+    `${val !== 0 ? formatModifier(val) : ""}${adv ? " 優勢" : ""}`.trim();
+
   const applyBonusRules = (sourceName: string, rules?: PassiveBonusRule[]) => {
     if (!Array.isArray(rules)) return;
     rules.forEach((rule: PassiveBonusRule) => {
       const val = Number(rule.value) || 0;
       const adv = Boolean(rule.grantAdvantage);
+      const detail = formatSourceDetail(val, adv);
+
       switch (rule.target) {
         case "all_hit":
           totals.melee_hit += val;
           totals.ranged_hit += val;
+          if (detail) {
+            totals.meleeHitSources.push({ label: sourceName, detail });
+            totals.rangedHitSources.push({ label: sourceName, detail });
+          }
           if (adv) {
             totals.advantageTargets.melee_hit = true;
             totals.advantageTargets.ranged_hit = true;
@@ -888,20 +840,32 @@ export function computeActivePassiveBonuses(
         case "all_damage":
           totals.melee_damage += val;
           totals.ranged_damage += val;
+          if (val !== 0) {
+            totals.meleeDamageSources.push({ label: sourceName, detail: formatModifier(val) });
+            totals.rangedDamageSources.push({ label: sourceName, detail: formatModifier(val) });
+          }
           break;
         case "melee_hit":
           totals.melee_hit += val;
+          if (detail) totals.meleeHitSources.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.melee_hit = true;
           break;
         case "ranged_hit":
           totals.ranged_hit += val;
+          if (detail) totals.rangedHitSources.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.ranged_hit = true;
           break;
         case "melee_damage":
           totals.melee_damage += val;
+          if (val !== 0) {
+            totals.meleeDamageSources.push({ label: sourceName, detail: formatModifier(val) });
+          }
           break;
         case "ranged_damage":
           totals.ranged_damage += val;
+          if (val !== 0) {
+            totals.rangedDamageSources.push({ label: sourceName, detail: formatModifier(val) });
+          }
           break;
         case "ac":
           totals.ac += val;
@@ -911,6 +875,7 @@ export function computeActivePassiveBonuses(
           break;
         case "initiative":
           totals.initiative += val;
+          if (detail) totals.initiativeSources.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.initiative = true;
           break;
         case "speed":
@@ -924,51 +889,50 @@ export function computeActivePassiveBonuses(
           break;
         case "all_saves":
           totals.all_saves += val;
+          if (detail) totals.allSaveSources.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.all_saves = true;
           break;
         case "str_save":
           totals.saves.str += val;
+          if (detail) totals.saveSources.str.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.str = true;
           break;
         case "dex_save":
           totals.saves.dex += val;
+          if (detail) totals.saveSources.dex.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.dex = true;
           break;
         case "con_save":
           totals.saves.con += val;
+          if (detail) totals.saveSources.con.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.con = true;
           break;
         case "int_save":
           totals.saves.int += val;
+          if (detail) totals.saveSources.int.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.int = true;
           break;
         case "wis_save":
           totals.saves.wis += val;
+          if (detail) totals.saveSources.wis.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.wis = true;
           break;
         case "cha_save":
           totals.saves.cha += val;
+          if (detail) totals.saveSources.cha.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.saves.cha = true;
           break;
         case "all_skills":
           totals.all_skills += val;
-          if (val !== 0 || adv) {
-            totals.allSkillSources.push({
-              label: sourceName,
-              detail: `${val !== 0 ? formatModifier(val) : ""}${adv ? " 優勢" : ""}`.trim()
-            });
-          }
+          if (detail) totals.allSkillSources.push({ label: sourceName, detail });
           if (adv) totals.advantageTargets.all_skills = true;
           break;
         case "skill":
           if (rule.skillKey) {
             totals.skills[rule.skillKey] = (totals.skills[rule.skillKey] || 0) + val;
-            if (val !== 0 || adv) {
+            if (detail) {
               if (!totals.skillSources[rule.skillKey]) totals.skillSources[rule.skillKey] = [];
-              totals.skillSources[rule.skillKey].push({
-                label: sourceName,
-                detail: `${val !== 0 ? formatModifier(val) : ""}${adv ? " 優勢" : ""}`.trim()
-              });
+              totals.skillSources[rule.skillKey].push({ label: sourceName, detail });
             }
             if (adv) totals.advantageTargets.skills[rule.skillKey] = true;
           }
@@ -1024,18 +988,21 @@ export function computeActivePassiveBonuses(
 
   // Apply 2024 exhaustion penalties to all d20 checks, attacks, saves, initiative, and walk speed
   if (exhLevel > 0) {
+    const exhLabel = `力竭 Lv ${exhLevel}`;
+    const exhDetail = `-${exhD20Penalty}`;
     totals.melee_hit -= exhD20Penalty;
     totals.ranged_hit -= exhD20Penalty;
+    totals.meleeHitSources.push({ label: exhLabel, detail: exhDetail });
+    totals.rangedHitSources.push({ label: exhLabel, detail: exhDetail });
     totals.initiative -= exhD20Penalty;
+    totals.initiativeSources.push({ label: exhLabel, detail: exhDetail });
     totals.all_saves -= exhD20Penalty;
+    totals.allSaveSources.push({ label: exhLabel, detail: exhDetail });
     totals.all_skills -= exhD20Penalty;
-    totals.allSkillSources.push({
-      label: `力竭 Lv ${exhLevel}`,
-      detail: `-${exhD20Penalty}`
-    });
+    totals.allSkillSources.push({ label: exhLabel, detail: exhDetail });
     totals.speedBonus -= exhLevel * 5;
     totals.speedSources.push({
-      label: `力竭 Lv ${exhLevel}`,
+      label: exhLabel,
       detail: `-${exhLevel * 5} 呎`
     });
   }
@@ -1141,7 +1108,7 @@ export async function openActionWorkshopModal(
   options: { actionId?: string; defaultTag?: string; mode?: "manage" | "library" } = {}
 ) {
   playClickSound();
-  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const [vw, vh] = await getSafeViewportSize();
   const modalUrl = new URL(window.location.href);
   modalUrl.search = "";
   modalUrl.searchParams.set("workshopTokenId", tokenId);
@@ -1230,7 +1197,7 @@ export function computePreparedSpellLimit(
 
 export async function openSpellbookModal(tokenId: string) {
   playClickSound();
-  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const [vw, vh] = await getSafeViewportSize();
   const modalUrl = new URL(window.location.href);
   modalUrl.search = "";
   modalUrl.searchParams.set("spellbookTokenId", tokenId);
@@ -1308,7 +1275,7 @@ export function removeCompactMetadataItem<T extends { id: string }>(
 }
 export async function openJournalModal(tokenId: string, cardId?: string) {
   playClickSound();
-  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const [vw, vh] = await getSafeViewportSize();
   const modalUrl = new URL(window.location.href);
   modalUrl.search = "";
   modalUrl.searchParams.set("journalTokenId", tokenId);
@@ -1413,7 +1380,7 @@ export async function openSpellWorkshopModal(
   options: { spellId?: string; defaultLevel?: number; mode?: "manage" | "backpack" } = {}
 ) {
   playClickSound();
-  const [vw, vh] = await Promise.all([OBR.viewport.getWidth(), OBR.viewport.getHeight()]);
+  const [vw, vh] = await getSafeViewportSize();
   const modalUrl = new URL(window.location.href);
   modalUrl.search = "";
   modalUrl.searchParams.set("spellWorkshopTokenId", tokenId);
@@ -1929,6 +1896,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({
   tokenAbilities,
   isReadOnly,
   role,
+  canCastEmbers,
   viewMode
 }: any) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: act.id });
@@ -1953,10 +1921,15 @@ export const SortableActionItem = React.memo(function SortableActionItem({
     act.weaponCategory === "martial_ranged";
 
   let mod = 0;
+  let statSourceLabel = "";
   if (act.weaponStat && act.weaponStat !== "none" && act.weaponStat !== "finesse") {
     mod = getAbilityModifier(tokenAbilities[act.weaponStat] || 10);
+    statSourceLabel = `${ABILITY_NAMES[act.weaponStat as keyof typeof ABILITY_NAMES] || act.weaponStat}調整值`;
   } else if (act.weaponStat === "finesse") {
-    mod = Math.max(getAbilityModifier(tokenAbilities.str), getAbilityModifier(tokenAbilities.dex));
+    const strMod = getAbilityModifier(tokenAbilities.str);
+    const dexMod = getAbilityModifier(tokenAbilities.dex);
+    mod = Math.max(strMod, dexMod);
+    statSourceLabel = dexMod >= strMod ? "靈巧・敏捷調整值" : "靈巧・力量調整值";
   }
 
   const passiveHitBonus = passiveTotals
@@ -1969,6 +1942,16 @@ export const SortableActionItem = React.memo(function SortableActionItem({
       ? passiveTotals.ranged_damage
       : passiveTotals.melee_damage
     : 0;
+  const passiveHitSources: AcBreakdownItem[] = passiveTotals
+    ? isRanged
+      ? passiveTotals.rangedHitSources || []
+      : passiveTotals.meleeHitSources || []
+    : [];
+  const passiveDmgSources: AcBreakdownItem[] = passiveTotals
+    ? isRanged
+      ? passiveTotals.rangedDamageSources || []
+      : passiveTotals.meleeDamageSources || []
+    : [];
   const hitHasAdvantage = passiveTotals
     ? isRanged
       ? passiveTotals.advantageTargets?.ranged_hit
@@ -1978,6 +1961,8 @@ export const SortableActionItem = React.memo(function SortableActionItem({
   let toHitLabel = "";
   let damageLabel = "";
   let dmgFlat = 0;
+  const hitBreakdown: AcBreakdownItem[] = [];
+  const dmgBreakdown: AcBreakdownItem[] = [];
 
   if (showHit || showDamage) {
     const isBothOrHit = !act.bonusTarget || act.bonusTarget === "both" || act.bonusTarget === "hit";
@@ -1990,12 +1975,32 @@ export const SortableActionItem = React.memo(function SortableActionItem({
       passiveHitBonus;
     toHitLabel = formatModifier(totalHit);
 
+    if (act.weaponStat !== "none" && statSourceLabel) {
+      hitBreakdown.push({ label: statSourceLabel, detail: formatModifier(mod) });
+    }
+    if (act.isProficient) {
+      hitBreakdown.push({ label: "熟練加值", detail: formatModifier(profBonus) });
+    }
+    if (isBothOrHit && Number(act.flatBonus || 0) !== 0) {
+      hitBreakdown.push({ label: "武器或額外加值", detail: formatModifier(Number(act.flatBonus)) });
+    }
+    hitBreakdown.push(...passiveHitSources);
+
     const addModToDmg = act.addModToDamage !== false;
     dmgFlat =
       (act.weaponStat === "none" || !addModToDmg ? 0 : mod) +
       (isBothOrDmg ? Number(act.flatBonus || 0) : 0) +
       passiveDmgBonus;
     damageLabel = `${act.damageDice || ""}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
+
+    dmgBreakdown.push({ label: "基礎傷害骰", detail: act.damageDice || "1d4" });
+    if (act.weaponStat !== "none" && addModToDmg && statSourceLabel) {
+      dmgBreakdown.push({ label: statSourceLabel, detail: formatModifier(mod) });
+    }
+    if (isBothOrDmg && Number(act.flatBonus || 0) !== 0) {
+      dmgBreakdown.push({ label: "武器或額外加值", detail: formatModifier(Number(act.flatBonus)) });
+    }
+    dmgBreakdown.push(...passiveDmgSources);
   }
 
   const masteryInfo = act.weaponMastery ? COMBAT_MASTERIES[act.weaponMastery] : null;
@@ -2129,8 +2134,8 @@ export const SortableActionItem = React.memo(function SortableActionItem({
           )}
         </div>
 
-        {/* Layer 2: Full-width iconified combat capsules */}
-        {(showHit || showDamage || act.hasSaveDc || (masteryInfo && masteryInfo.id !== "none") || act.hasFormSwitch || hasPassives) && (
+        {/* Layer 2: Full-width iconified combat capsules with modifier breakdown tooltips */}
+        {(showHit || showDamage || act.hasSaveDc || (masteryInfo && masteryInfo.id !== "none") || act.hasFormSwitch || hasPassives || act.embersId) && (
           <div
             onPointerDown={e => e.stopPropagation()}
             className={cn(
@@ -2139,39 +2144,96 @@ export const SortableActionItem = React.memo(function SortableActionItem({
             )}
           >
             {showHit && (
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  playClickSound();
-                  rollDice("1d20", parseInt(toHitLabel) || 0, `${act.name}命中`);
-                }}
-                className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-transform hover:-translate-y-0.5 outline-none"
+              <FloatingHoverCard
+                cardWidth={220}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                      <span>{isRanged ? "遠程命中明細" : "近戰命中明細"}</span>
+                      <span className="font-mono">{toHitLabel}</span>
+                    </div>
+                    {hitBreakdown.length === 0 ? (
+                      <span className="text-[11px] text-gray-300">無額外調整值</span>
+                    ) : (
+                      hitBreakdown.map((item, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                          <span className="text-gray-300 truncate">{item.label}</span>
+                          <span className="text-white font-mono shrink-0">{item.detail}</span>
+                        </div>
+                      ))
+                    )}
+                    {hitHasAdvantage && (
+                      <div className="text-[11px] font-black text-emerald-400 pt-0.5">
+                        攻擊檢定具有優勢
+                      </div>
+                    )}
+                  </div>
+                }
               >
-                <HitBadgeIcon />
-                <span>{toHitLabel}</span>
-                {hitHasAdvantage && (
-                  <span className="text-[10px] text-emerald-400 font-black">優</span>
-                )}
-              </button>
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    playClickSound();
+                    rollDice(
+  "1d20",
+  parseInt(toHitLabel) || 0,
+  `${act.name}命中`,
+  undefined,
+  hitHasAdvantage ? "ADVANTAGE" : null
+);
+                  }}
+                  className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-transform hover:-translate-y-0.5 outline-none"
+                >
+                  <HitBadgeIcon />
+                  <span>{toHitLabel}</span>
+                  {hitHasAdvantage && (
+                    <span className="text-[10px] text-emerald-400 font-black">優</span>
+                  )}
+                </button>
+              </FloatingHoverCard>
             )}
 
             {showDamage && (
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  playClickSound();
-                  rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
-                }}
-                className="inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-rose-300 dark:border-rose-400/40 cursor-pointer shadow-sm transition-transform hover:-translate-y-0.5 hover:brightness-110 outline-none"
+              <FloatingHoverCard
+                cardWidth={220}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-rose-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                      <span>傷害組成明細</span>
+                      <span className="font-mono">{damageLabel}</span>
+                    </div>
+                    {dmgBreakdown.map((item, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                        <span className="text-gray-300 truncate">{item.label}</span>
+                        <span className="text-white font-mono shrink-0">{item.detail}</span>
+                      </div>
+                    ))}
+                    {act.damageType && act.damageType !== "none" && (
+                      <div className="flex items-center justify-between text-[11px] font-bold pt-0.5 border-t border-white/10">
+                        <span className="text-gray-400">傷害類型</span>
+                        <span className="text-rose-300">{DAMAGE_TYPES[act.damageType] || act.damageType}</span>
+                      </div>
+                    )}
+                  </div>
+                }
               >
-                <DamageBadgeIcon />
-                <span>{damageLabel}</span>
-                {act.damageType && act.damageType !== "none" && (
-                  <span className="opacity-85 font-bold">
-                    {DAMAGE_TYPES[act.damageType] || act.damageType}
-                  </span>
-                )}
-              </button>
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    playClickSound();
+                    rollDice(act.damageDice || "1d4", dmgFlat, `${act.name}`);
+                  }}
+                  className="inline-flex items-center gap-1 bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-rose-300 dark:border-rose-400/40 cursor-pointer shadow-sm transition-transform hover:-translate-y-0.5 hover:brightness-110 outline-none"
+                >
+                  <DamageBadgeIcon />
+                  <span>{damageLabel}</span>
+                  {act.damageType && act.damageType !== "none" && (
+                    <span className="opacity-85 font-bold">
+                      {DAMAGE_TYPES[act.damageType] || act.damageType}
+                    </span>
+                  )}
+                </button>
+              </FloatingHoverCard>
             )}
 
             {act.hasSaveDc && computedSaveDc > 0 && (
@@ -2221,6 +2283,20 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                 )}
               >
                 {act.isPassiveActive !== false ? "加成生效" : "加成停用"}
+              </button>
+            )}
+
+            {act.embersId && (canCastEmbers ?? role === "GM") && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  playClickSound();
+                  castEmbersSpell(act.embersId, act.embersVariants || {});
+                }}
+                className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-orange-500/15 text-orange-400 border border-orange-400/35 hover:bg-orange-500/25 outline-none"
+              >
+                特效
               </button>
             )}
           </div>

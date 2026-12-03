@@ -8,7 +8,7 @@ import {
   buildShape,
   buildText,
 } from "@owlbear-rodeo/sdk";
-import { createRoundedRectangle, getFillPortion, createShieldPoints } from "./mathHelpers";
+import { createRoundedRectangle, createShieldPoints } from "./mathHelpers";
 
 // Constants used in multiple functions
 const FONT_SIZE = 22;
@@ -154,7 +154,6 @@ export function createShieldBubble(
 }
 // Constants used in createHealthBar()
 const BAR_PADDING = 2;
-const HEALTH_OPACITY = 0.5;
 export const FULL_BAR_HEIGHT = 20;
 export const SHORT_BAR_HEIGHT = 12;
 const BAR_CORNER_RADIUS = FULL_BAR_HEIGHT / 2;
@@ -167,30 +166,30 @@ export function createHealthBar(
   statsVisible: boolean,
   origin: { x: number; y: number },
   variant: "full" | "short" = "full",
-  segments = 0,
+  _segments = 0,
   textHealth?: number,
   showText: boolean = true
 ): Item[] {
-  let barHeight = variant === "short" ? SHORT_BAR_HEIGHT : FULL_BAR_HEIGHT;
+  const barHeight = variant === "short" ? SHORT_BAR_HEIGHT : FULL_BAR_HEIGHT;
   const radius = bounds.height / 2;
   const position = {
     x: origin.x - bounds.width / 2 + BAR_PADDING,
-    y: origin.y - radius - barHeight - 12, 
+    y: origin.y - radius - barHeight - 12,
   };
   const barWidth = bounds.width - BAR_PADDING * 2;
   const barTextHeight = barHeight + 0;
   const setVisibilityProperty = item.visible;
 
-  let healthBackgroundColor = "#18181b"; 
+  let healthBackgroundColor = "#18181b";
   if (!statsVisible) {
     healthBackgroundColor = "black";
   }
 
   const backgroundShape = buildCurve()
     .fillColor(healthBackgroundColor)
-    .fillOpacity(0.85)     
-    .strokeColor("black")  
-    .strokeWidth(2)        
+    .fillOpacity(0.85)
+    .strokeColor("black")
+    .strokeWidth(2)
     .strokeOpacity(0.8)
     .position({ x: position.x, y: position.y })
     .zIndex(10000)
@@ -206,58 +205,59 @@ export function createHealthBar(
     .points(createRoundedRectangle(barWidth, barHeight, BAR_CORNER_RADIUS))
     .build();
 
-  const resultItems: Item[] = [backgroundShape];
+  const innerPadding = 1.5;
+  const maxFillWidth = Math.max(barWidth - innerPadding * 2, 0);
+  const fillHeight = Math.max(barHeight - innerPadding * 2, 0);
+  const fillRadius = Math.max(BAR_CORNER_RADIUS - innerPadding, 1);
 
-  if (health > 0) {
-    const innerPadding = 1.5;
-    const maxFillWidth = Math.max(barWidth - innerPadding * 2, 0);
-    const fillHeight = Math.max(barHeight - innerPadding * 2, 0);
-    const fillRadius = Math.max(BAR_CORNER_RADIUS - innerPadding, 1);
-    
-    const healthRatio = Math.max(Math.min(health / maxHealth, 1), 0);
+  const hasPositiveHp = health > 0 && maxHealth > 0;
+  const healthRatio = hasPositiveHp
+    ? Math.max(Math.min(health / maxHealth, 1), 0)
+    : 0;
 
-    let targetFillWidth = maxFillWidth * healthRatio;
-    const minFillWidth = fillRadius * 2;
-    if (targetFillWidth < minFillWidth) {
-      targetFillWidth = minFillWidth;
-    }
-
-    const hpColor = getHpBarColor(health, maxHealth);
-
-    const fillShape = buildCurve()
-      .fillColor(hpColor)
-      .fillOpacity(0.65) 
-      .zIndex(20000)
-      .position({ 
-          x: position.x + innerPadding, 
-          y: position.y + innerPadding 
-      })
-      .strokeWidth(0)
-      .strokeOpacity(0)
-      .attachedTo(item.id)
-      .layer("ATTACHMENT")
-      .locked(LOCKED)
-      .id(hpFillId(item.id))
-      .visible(setVisibilityProperty)
-      .disableAttachmentBehavior(DISABLE_ATTACHMENT_BEHAVIORS)
-      .disableHit(DISABLE_HIT)
-      .tension(0)
-      .closed(true)
-      .points(createRoundedRectangle(targetFillWidth, fillHeight, fillRadius))
-      .build();
-
-    resultItems.push(fillShape);
+  let targetFillWidth = maxFillWidth * healthRatio;
+  const minFillWidth = fillRadius * 2;
+  if (targetFillWidth < minFillWidth) {
+    targetFillWidth = minFillWidth;
   }
+
+  const hpColor = getHpBarColor(Math.max(health, 0), maxHealth);
+
+  // Keep the fill item attached and toggle visibility so healing from 0 HP never loses layer order
+  const fillShape = buildCurve()
+    .fillColor(hpColor)
+    .fillOpacity(hasPositiveHp ? 0.65 : 0)
+    .zIndex(20000)
+    .position({
+      x: position.x + innerPadding,
+      y: position.y + innerPadding,
+    })
+    .strokeWidth(0)
+    .strokeOpacity(0)
+    .attachedTo(item.id)
+    .layer("ATTACHMENT")
+    .locked(LOCKED)
+    .id(hpFillId(item.id))
+    .visible(setVisibilityProperty && hasPositiveHp)
+    .disableAttachmentBehavior(DISABLE_ATTACHMENT_BEHAVIORS)
+    .disableHit(DISABLE_HIT)
+    .tension(0)
+    .closed(true)
+    .points(createRoundedRectangle(targetFillWidth, fillHeight, fillRadius))
+    .build();
+
+  const resultItems: Item[] = [backgroundShape, fillShape];
 
   if (variant === "short") {
     return resultItems;
   }
 
-  // Render text only if showText is true
+  // Render text only when showText is true
   if (showText) {
+    const displayHp = textHealth !== undefined ? textHealth : health;
     const healthText = buildText()
       .position({ x: position.x, y: position.y + TEXT_VERTICAL_OFFSET })
-      .plainText(`${Math.round(health)}/${maxHealth}`) 
+      .plainText(`${Math.round(displayHp)}/${maxHealth}`)
       .textAlign("CENTER")
       .textAlignVertical("MIDDLE")
       .fontSize(FONT_SIZE)

@@ -57,3 +57,46 @@ input[type='number'] {
 .editor-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(156, 129, 216, 0.9);
 }
+/* Unified sleek thin scrollbars matching Owlbear Rodeo dark and light themes */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(187, 153, 255, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(187, 153, 255, 0.35);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(187, 153, 255, 0.7);
+}
+
+.editor-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(187, 153, 255, 0.42) transparent;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

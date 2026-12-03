@@ -1,4 +1,4 @@
-import OBR, { Item } from "@owlbear-rodeo/sdk";
+import OBR from "@owlbear-rodeo/sdk";
 import { getSelectedItems } from "./itemMetadataHelpers";
 import { getPluginId } from "@/getPluginId";
 

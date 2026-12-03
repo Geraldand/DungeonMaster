@@ -1,41 +1,105 @@
-// 檔案路徑: src/characterSheet/CharacterSheetApp.tsx
-
+// File: src/characterSheet/CharacterSheetApp.tsx
 import { rollDice } from "./diceLink";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { parseItems } from "@/metadataHelpers/itemMetadataHelpers";
-import Token, { Compendium, CustomAction, CustomSpell } from "@/metadataHelpers/TokenType";
+import Token, {
+  CharacterTraitsConfig,
+  Compendium,
+  CustomAction,
+  CustomSpell,
+} from "@/metadataHelpers/TokenType";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
-  HEALTH_METADATA_ID, MAX_HEALTH_METADATA_ID, TEMP_HEALTH_METADATA_ID, ARMOR_CLASS_METADATA_ID, LEVEL_METADATA_ID
+  HEALTH_METADATA_ID,
+  MAX_HEALTH_METADATA_ID,
+  TEMP_HEALTH_METADATA_ID,
+  ARMOR_CLASS_METADATA_ID,
+  LEVEL_METADATA_ID,
 } from "@/metadataHelpers/itemMetadataIds";
-import { getAbilityModifier, getProficiencyBonus, formatModifier, getSaveBonus } from "@/dndCalculations";
+import { NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
+import {
+  CampaignSettings,
+  DEFAULT_CAMPAIGN_SETTINGS,
+  parseCampaignSettings,
+} from "@/metadataHelpers/settingMetadataHelpers";
+import { getPluginMetadata } from "@/metadataHelpers/metadataHelpers";
+import {
+  getAbilityModifier,
+  getProficiencyBonus,
+  formatModifier,
+  getSaveBonus,
+} from "@/dndCalculations";
+import {
+  CONDITIONS_2024,
+  DAMAGE_TYPES,
+  XP_THRESHOLDS,
+} from "@/constants/dndSettings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { LockClosedIcon, EyeOpenIcon, EyeClosedIcon, Pencil1Icon, ChevronLeftIcon, ChevronRightIcon, GridIcon, ListBulletIcon, TextIcon, Cross2Icon } from "@radix-ui/react-icons";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  LockClosedIcon,
+  EyeOpenIcon,
+  EyeClosedIcon,
+  Pencil1Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  GridIcon,
+  ListBulletIcon,
+  TextIcon,
+  Cross2Icon,
+  DoubleArrowUpIcon,
+  ImageIcon,
+  Link2Icon,
+  PlusIcon,
+  TrashIcon,
+  CheckIcon,
+} from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
-// ▼ 從 SheetComponents 匯入 HeaderNumericInput ▼
 import {
   playClickSound,
+  playLevelUpSound,
   HeaderNumericInput,
   computeEffectiveStats,
   EyeVisionIcon,
+  SpeedBootIcon,
+  ResistShieldIcon,
+  VulnerableCrackIcon,
+  ImmunityStarIcon,
+  ConditionBanIcon,
+  LanguageBubbleIcon,
   FloatingHoverCard,
   ConcentrationIcon,
+  DiceD20Icon,
   saveCompactMetadataArray,
   readShardedMetadataArray,
   upsertCompactMetadataItem,
-  removeCompactMetadataItem
+  removeCompactMetadataItem,
 } from "./SheetComponents";
+import { LightboxOverlay } from "./ImageCropper";
 import { TokenProvider } from "./TokenContext";
 import StatsTab from "./tabs/StatsTab";
 import ActionsTab from "./tabs/ActionsTab";
 import SpellsTab from "./tabs/SpellsTab";
 import InfoTab from "./tabs/InfoTab";
-import InventoryTab from "./tabs/InventoryTab"; // 引入背包面板
+import InventoryTab from "./tabs/InventoryTab";
 
 const getStorageKey = (key: string) => {
-  if (["actions", "spells", "spellSlots", "trackers", "notes", "journalCards", "inventory", "currency"].includes(key)) return getPluginId(key);
+  if (
+    [
+      "actions",
+      "spells",
+      "spellSlots",
+      "trackers",
+      "notes",
+      "journalCards",
+      "inventory",
+      "currency",
+    ].includes(key)
+  ) {
+    return getPluginId(key);
+  }
   return PLUGIN_METADATA_ID;
 };
 
@@ -50,13 +114,12 @@ const getMetadataHash = (item: any) => {
     getPluginId("notes"),
     getPluginId("journalCards"),
     getPluginId("inventory"),
-    getPluginId("currency")
+    getPluginId("currency"),
   ];
   const extracted: Record<string, any> = {};
-  
-  // Include dynamically generated flat keys in the hash calculation
+
   for (const key of Object.keys(item.metadata)) {
-    if (relevantKeys.some(rk => key.startsWith(rk))) {
+    if (relevantKeys.some((rk) => key.startsWith(rk))) {
       extracted[key] = item.metadata[key];
     }
   }
@@ -74,42 +137,110 @@ const getHealthStatus = (health: number, maxHealth: number) => {
   return { text: "失去意識", color: "text-mirage-400 dark:text-mirage-600" };
 };
 
-export default function CharacterSheetApp({ 
-  tokenId, role = "GM", onClose, onNext, onPrev,
-  sheetTab, setSheetTab, viewMode, setViewMode
-}: { 
-  tokenId: string; role?: "GM" | "PLAYER"; onClose?: () => void; onNext?: () => void; onPrev?: () => void;
-  sheetTab: string; setSheetTab: (tab: string) => void;
-  viewMode: "list" | "grid"; setViewMode: React.Dispatch<React.SetStateAction<"list" | "grid">>;
+
+const REVEALABLE_INFO_FIELDS: Array<{ id: string; label: string }> = [
+  { id: "ac", label: "護甲 AC" },
+  { id: "speed", label: "移動速度" },
+  { id: "senses", label: "特殊感官" },
+  { id: "resistances", label: "傷害抗性" },
+  { id: "immunities", label: "傷害免疫" },
+  { id: "vulnerabilities", label: "傷害弱點" },
+  { id: "conditionImmunities", label: "狀態免疫" },
+  { id: "languages", label: "語言" },
+];
+
+export default function CharacterSheetApp({
+  tokenId,
+  role = "GM",
+  onClose,
+  onNext,
+  onPrev,
+  sheetTab,
+  setSheetTab,
+  viewMode,
+  setViewMode,
+}: {
+  tokenId: string;
+  role?: "GM" | "PLAYER";
+  onClose?: () => void;
+  onNext?: () => void;
+  onPrev?: () => void;
+  sheetTab: string;
+  setSheetTab: (tab: string) => void;
+  viewMode: "list" | "grid";
+  setViewMode: React.Dispatch<React.SetStateAction<"list" | "grid">>;
 }) {
   const [token, setToken] = useState<Token | null>(null);
   const [name, setName] = useState("");
   const [compendium, setCompendium] = useState<Compendium>({ actions: {}, spells: {} });
-  
-  // Add state for image preview modal
+  const [campaignSettings, setCampaignSettings] = useState<CampaignSettings>(
+    DEFAULT_CAMPAIGN_SETTINGS
+  );
+
+  // Lightbox gallery & DM portrait/lore management state
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [isEditingPortrait, setIsEditingPortrait] = useState(false);
+  const [galleryDraft, setGalleryDraft] = useState<string[]>([]);
+  const [loreDraft, setLoreDraft] = useState<string>("");
+  const [customUrlInput, setCustomUrlInput] = useState<string>("");
+  const [syncPortraitToGroup, setSyncPortraitToGroup] = useState<boolean>(true);
+
+  // Level-up guided modal state
+  const [levelUpOpen, setLevelUpOpen] = useState(false);
+  const [levelUpDie, setLevelUpDie] = useState<string>("d8");
+  const [levelUpHpGainInput, setLevelUpHpGainInput] = useState<string>("");
+  const [levelUpHealCurrent, setLevelUpHealCurrent] = useState<boolean>(true);
+
+  // Progressive reveal drawer state for GM on readonly tokens
+  const [revealDrawerOpen, setRevealDrawerOpen] = useState(false);
+
+  // Concentration check modal state
   const [concModalOpen, setConcModalOpen] = useState(false);
   const [concDamageInput, setConcDamageInput] = useState<string>("");
+  const [sheetToast, setSheetToast] = useState<string | null>(null);
+
   const compendiumRef = useRef<Compendium>({ actions: {}, spells: {} });
   useEffect(() => {
     compendiumRef.current = compendium;
   }, [compendium]);
+
   const lastMetadataRef = useRef<string>("");
   const lastNameRef = useRef<string>("");
+  const prevHealthRef = useRef<number | null>(null);
+
+  const showSheetToast = useCallback((msg: string) => {
+    setSheetToast(msg);
+    window.setTimeout(() => setSheetToast((prev) => (prev === msg ? null : prev)), 2200);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const COMPENDIUM_META_ID = getPluginId("global_compendium");
+    prevHealthRef.current = null;
 
     const load = async () => {
-      const roomMeta = await OBR.room.getMetadata();
-      const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || { actions: {}, spells: {} };
-      if (isMounted) setCompendium(currentCompendium);
+      const [roomMeta, items] = await Promise.all([
+        OBR.room.getMetadata(),
+        OBR.scene.items.getItems([tokenId]),
+      ]);
+      if (!isMounted) return;
 
-      const items = await OBR.scene.items.getItems([tokenId]);
-      if (items.length > 0 && isMounted && !(items[0].metadata && items[0].metadata["eu.armindo.embers/is-effect-token"])) {
-        setToken(parseItems(items, currentCompendium)[0]);
+      const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || {
+        actions: {},
+        spells: {},
+      };
+      setCompendium(currentCompendium);
+      compendiumRef.current = currentCompendium;
+      setCampaignSettings(parseCampaignSettings(getPluginMetadata(roomMeta)));
+
+      if (
+        items.length > 0 &&
+        !(items[0].metadata && items[0].metadata["eu.armindo.embers/is-effect-token"])
+      ) {
+        const parsed = parseItems(items, currentCompendium)[0];
+        setToken(parsed);
+        prevHealthRef.current = parsed.health;
         const currentName = (items[0] as any).text?.plainText || items[0].name || "未命名";
         setName(currentName);
 
@@ -120,11 +251,13 @@ export default function CharacterSheetApp({
     load();
 
     const unsubRoom = OBR.room.onMetadataChange((meta) => {
-      if (meta[COMPENDIUM_META_ID] && isMounted) {
+      if (!isMounted) return;
+      setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
+      if (meta[COMPENDIUM_META_ID]) {
         const newCompendium = meta[COMPENDIUM_META_ID] as Compendium;
         setCompendium(newCompendium);
-        // 修改這裡：使用 prev.item 確保拿取最新的 Token 狀態，而非被閉包綁架的舊狀態
-        setToken(prev => prev ? parseItems([prev.item], newCompendium)[0] : null);
+        compendiumRef.current = newCompendium;
+        setToken((prev) => (prev ? parseItems([prev.item], newCompendium)[0] : null));
       }
     });
 
@@ -132,14 +265,17 @@ export default function CharacterSheetApp({
       if (timeoutId) clearTimeout(timeoutId);
       timeoutId = setTimeout(() => {
         const updated = items.find((i) => i.id === tokenId);
-        if (updated && isMounted && !(updated.metadata && updated.metadata["eu.armindo.embers/is-effect-token"])) {
+        if (
+          updated &&
+          isMounted &&
+          !(updated.metadata && updated.metadata["eu.armindo.embers/is-effect-token"])
+        ) {
           const currentName = (updated as any).text?.plainText || updated.name || "";
           const newMetadataHash = getMetadataHash(updated);
           if (newMetadataHash !== lastMetadataRef.current || currentName !== lastNameRef.current) {
             lastMetadataRef.current = newMetadataHash;
             lastNameRef.current = currentName;
-            // 修改這裡：使用 compendiumRef.current 確保總是拿取最新的圖鑑資料
-            setToken(prev => prev ? parseItems([updated], compendiumRef.current)[0] : null);
+            setToken((prev) => (prev ? parseItems([updated], compendiumRef.current)[0] : null));
             setName(currentName);
           }
         }
@@ -153,7 +289,28 @@ export default function CharacterSheetApp({
       unsubScene();
     };
   }, [tokenId]);
+
+  // Automatically trigger concentration Constitution save modal when HP drops
+  useEffect(() => {
+    if (!token) return;
+    const prevHp = prevHealthRef.current;
+    prevHealthRef.current = token.health;
+    if (prevHp === null || token.health >= prevHp) return;
+
+    const rawMeta = (token.item.metadata[PLUGIN_METADATA_ID] as any) || {};
+    const readOnly = role === "PLAYER" && rawMeta.sheetPermission === "readonly";
+    if (readOnly || !campaignSettings.autoConcPrompt) return;
+
+    const activeConc = (token.spells || []).find((s) => s.isConcentration && s.isConcentrating);
+    if (activeConc) {
+      const dmgTaken = prevHp - token.health;
+      setConcDamageInput(String(dmgTaken));
+      setConcModalOpen(true);
+    }
+  }, [token?.health, campaignSettings.autoConcPrompt, role]);
+
   const COMPACT_ARRAY_KEYS = new Set(["actions", "spells", "trackers", "journalCards", "inventory"]);
+
   const updateTokenData = async (key: string, value: any) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
@@ -174,7 +331,10 @@ export default function CharacterSheetApp({
         } else {
           newMetadata[storageKey] = value;
         }
-        if (newMetadata[PLUGIN_METADATA_ID] && (newMetadata[PLUGIN_METADATA_ID] as any)[key] !== undefined) {
+        if (
+          newMetadata[PLUGIN_METADATA_ID] &&
+          (newMetadata[PLUGIN_METADATA_ID] as any)[key] !== undefined
+        ) {
           const pluginMeta = { ...(newMetadata[PLUGIN_METADATA_ID] as any) };
           delete pluginMeta[key];
           newMetadata[PLUGIN_METADATA_ID] = pluginMeta;
@@ -196,7 +356,10 @@ export default function CharacterSheetApp({
           } else {
             item.metadata[storageKey] = value;
           }
-          if (item.metadata[PLUGIN_METADATA_ID] && (item.metadata[PLUGIN_METADATA_ID] as any)[key] !== undefined) {
+          if (
+            item.metadata[PLUGIN_METADATA_ID] &&
+            (item.metadata[PLUGIN_METADATA_ID] as any)[key] !== undefined
+          ) {
             delete (item.metadata[PLUGIN_METADATA_ID] as any)[key];
           }
         }
@@ -220,6 +383,12 @@ export default function CharacterSheetApp({
         } else {
           if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
             saveCompactMetadataArray(newMetadata, storageKey, v);
+          } else if (k === "spellSlots" && v && typeof v === "object") {
+            const slotPrefix = `${storageKey}_`;
+            for (const mk of Object.keys(newMetadata)) {
+              if (mk.startsWith(slotPrefix)) delete newMetadata[mk];
+            }
+            newMetadata[storageKey] = v;
           } else {
             newMetadata[storageKey] = v;
           }
@@ -241,6 +410,12 @@ export default function CharacterSheetApp({
           } else {
             if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
               saveCompactMetadataArray(item.metadata, storageKey, v);
+            } else if (k === "spellSlots" && v && typeof v === "object") {
+              const slotPrefix = `${storageKey}_`;
+              for (const mk of Object.keys(item.metadata)) {
+                if (mk.startsWith(slotPrefix)) delete item.metadata[mk];
+              }
+              item.metadata[storageKey] = v;
             } else {
               item.metadata[storageKey] = v;
             }
@@ -252,71 +427,76 @@ export default function CharacterSheetApp({
     });
   };
 
-  // Ensure your original updateCompendiumData is fully preserved here
-  const updateCompendiumData = async (type: "actions" | "spells", data: CustomAction | CustomSpell) => {
+  const updateCompendiumData = async (
+    type: "actions" | "spells",
+    data: CustomAction | CustomSpell
+  ) => {
     const COMPENDIUM_META_ID = getPluginId("global_compendium");
-    
-    setCompendium(prev => ({
-       ...prev,
-       [type]: {
-          ...prev[type],
-          [data.id]: data
-       }
+
+    setCompendium((prev) => ({
+      ...prev,
+      [type]: {
+        ...prev[type],
+        [data.id]: data,
+      },
     }));
-    
+
     const roomMeta = await OBR.room.getMetadata();
-    const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || { actions: {}, spells: {} };
-    
+    const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || {
+      actions: {},
+      spells: {},
+    };
+
     const newCompendium = {
-       ...currentCompendium,
-       [type]: {
-          ...currentCompendium[type],
-          [data.id]: data
-       }
+      ...currentCompendium,
+      [type]: {
+        ...currentCompendium[type],
+        [data.id]: data,
+      },
     };
     await OBR.room.setMetadata({ [COMPENDIUM_META_ID]: newCompendium });
   };
 
-  const updateTokenArrayItem = async (key: string, itemId: string, updates: Record<string, unknown>) => {
+  const updateTokenArrayItem = async (
+    key: string,
+    itemId: string,
+    updates: Record<string, unknown>
+  ) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
-    
+
     const storageKey = getStorageKey(key);
     const flatKey = `${storageKey}_${itemId}`;
 
-    // Optimistic UI update
     setToken((prev) => {
       if (!prev) return prev;
       const newMetadata = { ...prev.item.metadata };
       const currentArray = [...((newMetadata[storageKey] as any[]) || [])];
-      const targetIndex = currentArray.findIndex(x => x.id === itemId);
-      
+      const targetIndex = currentArray.findIndex((x) => x.id === itemId);
+
       if (targetIndex !== -1) {
-        // Merge using flatKey data first to ensure no properties are lost
         const existingLocal = (newMetadata[flatKey] as object) || currentArray[targetIndex] || {};
         const updatedItem = { ...existingLocal, ...updates };
         currentArray[targetIndex] = updatedItem;
         newMetadata[storageKey] = currentArray;
         newMetadata[flatKey] = updatedItem;
       } else {
-        // 【修復點】處理新增項目：當陣列中找不到該項目時，直接將其 push 新增
         const newItem = { ...updates, id: itemId };
         currentArray.push(newItem);
         newMetadata[storageKey] = currentArray;
         newMetadata[flatKey] = newItem;
       }
-      
+
       const newItem = { ...prev.item, metadata: newMetadata };
       return parseItems([newItem], compendiumRef.current)[0];
     });
 
-    // Write only the isolated flat key to OBR SDK
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
         let existingData = item.metadata[flatKey];
         if (!existingData) {
           const legacyArray = (item.metadata[storageKey] as any[]) || [];
-          existingData = legacyArray.find(x => x.id === itemId) || {};
+          existingData = legacyArray.find((x) => x.id === itemId) || {};
         }
         const mergedItem = { ...(existingData as object), ...updates, id: itemId };
         upsertCompactMetadataItem(item.metadata, storageKey, mergedItem);
@@ -324,14 +504,17 @@ export default function CharacterSheetApp({
     });
   };
 
-  const updateTokenObjectKey = async (key: string, objectKey: string | number, value: unknown) => {
+  const updateTokenObjectKey = async (
+    key: string,
+    objectKey: string | number,
+    value: unknown
+  ) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
-    
+
     const storageKey = getStorageKey(key);
     const flatKey = `${storageKey}_${objectKey}`;
 
-    // Optimistic UI update
     setToken((prev) => {
       if (!prev) return prev;
       const newMetadata = { ...prev.item.metadata };
@@ -343,40 +526,37 @@ export default function CharacterSheetApp({
       return parseItems([newItem], compendiumRef.current)[0];
     });
 
-    // Write only the isolated flat key to OBR SDK
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
         item.metadata[flatKey] = value;
       }
     });
   };
+
   const deleteTokenArrayItem = async (key: string, itemId: string) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
-    
+
     const storageKey = getStorageKey(key);
     const flatKey = `${storageKey}_${itemId}`;
 
-    // Optimistic UI update
     setToken((prev) => {
       if (!prev) return prev;
       const newMetadata = { ...prev.item.metadata };
-      
-      // Remove from new isolated array
+
       const currentArray = [...((newMetadata[storageKey] as any[]) || [])];
-      const targetIndex = currentArray.findIndex(x => x.id === itemId);
+      const targetIndex = currentArray.findIndex((x) => x.id === itemId);
       if (targetIndex !== -1) {
         currentArray.splice(targetIndex, 1);
         newMetadata[storageKey] = currentArray;
       }
       delete newMetadata[flatKey];
 
-      // Remove from legacy array to ensure old items are fully deleted
       if (newMetadata[PLUGIN_METADATA_ID]) {
         const pluginMeta = { ...(newMetadata[PLUGIN_METADATA_ID] as any) };
         if (pluginMeta[key]) {
           const legacyArray = [...pluginMeta[key]];
-          const legacyIdx = legacyArray.findIndex(x => x.id === itemId);
+          const legacyIdx = legacyArray.findIndex((x) => x.id === itemId);
           if (legacyIdx !== -1) {
             legacyArray.splice(legacyIdx, 1);
             pluginMeta[key] = legacyArray;
@@ -384,12 +564,11 @@ export default function CharacterSheetApp({
           }
         }
       }
-      
+
       const newItem = { ...prev.item, metadata: newMetadata };
       return parseItems([newItem], compendiumRef.current)[0];
     });
 
-    // Write to OBR SDK
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
         removeCompactMetadataItem(item.metadata, storageKey, itemId);
@@ -397,7 +576,7 @@ export default function CharacterSheetApp({
         const legacyMetadata = (item.metadata[PLUGIN_METADATA_ID] as any) || {};
         if (legacyMetadata[key]) {
           const legacyArray = [...legacyMetadata[key]];
-          const legacyTargetIndex = legacyArray.findIndex(x => x.id === itemId);
+          const legacyTargetIndex = legacyArray.findIndex((x) => x.id === itemId);
           if (legacyTargetIndex !== -1) {
             legacyArray.splice(legacyTargetIndex, 1);
             legacyMetadata[key] = legacyArray;
@@ -408,13 +587,57 @@ export default function CharacterSheetApp({
     });
   };
 
-  if (!token) return <div className="p-4 flex items-center justify-center text-sm font-bold text-mirage-400">載入中...</div>;
+  // Apply a metadata mutation to all sibling tokens sharing the same syncGroupId
+  const syncToGroup = async (mutator: (item: any) => void): Promise<number> => {
+    const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
+    const groupId = typeof rawMeta.syncGroupId === "string" ? rawMeta.syncGroupId : "";
+    if (!groupId) return 0;
+
+    const peerItems = await OBR.scene.items.getItems((item) => {
+      if (item.id === tokenId) return false;
+      const m = (item.metadata?.[PLUGIN_METADATA_ID] as any) || {};
+      return m.syncGroupId === groupId;
+    });
+
+    if (peerItems.length === 0) return 0;
+    await OBR.scene.items.updateItems(
+      peerItems.map((i) => i.id),
+      (items) => {
+        for (const item of items) {
+          mutator(item);
+        }
+      }
+    );
+    return peerItems.length;
+  };
+
+  if (!token) {
+    return (
+      <div className="p-4 flex items-center justify-center text-sm font-bold text-mirage-400">
+        載入中...
+      </div>
+    );
+  }
 
   const rawMetadata = (token.item.metadata[PLUGIN_METADATA_ID] as any) || {};
   const sheetPermission = rawMetadata.sheetPermission || "edit";
+  const syncGroupId = typeof rawMetadata.syncGroupId === "string" ? rawMetadata.syncGroupId : "";
+  const revealedInfo: string[] = Array.isArray(rawMetadata.revealedInfo)
+    ? rawMetadata.revealedInfo
+    : [];
+  const portraitGallery: string[] = Array.isArray(rawMetadata.portraitGallery)
+    ? rawMetadata.portraitGallery.filter((u: unknown) => typeof u === "string" && u.trim() !== "")
+    : [];
+  const portraitLore: string =
+    typeof rawMetadata.portraitLore === "string" ? rawMetadata.portraitLore : "";
+
   const isReadOnly = role === "PLAYER" && sheetPermission === "readonly";
   const profBonus = getProficiencyBonus(token.level);
   const imageUrl = (token.item as any).image?.url;
+  // Fall back to original token avatar when no custom gallery images are configured
+  const displayGallery =
+    portraitGallery.length > 0 ? portraitGallery : imageUrl ? [imageUrl] : [];
+
   const exhaustionLevel = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
   const effectiveStats = computeEffectiveStats(
     token.abilities,
@@ -423,14 +646,178 @@ export default function CharacterSheetApp({
     token.spells || [],
     exhaustionLevel
   );
-  const { passiveTotals, effectiveAbilities, effectiveAC, baseAC, acBreakdown } = effectiveStats;
-  const initiativeTotal = getAbilityModifier(effectiveAbilities.dex) + passiveTotals.initiative;
+  const {
+    passiveTotals,
+    effectiveAbilities,
+    effectiveAC,
+    baseAC,
+    acBreakdown,
+    activeForm,
+    activeFormActionName,
+  } = effectiveStats;
+  const dexMod = getAbilityModifier(effectiveAbilities.dex);
+  const conMod = getAbilityModifier(effectiveAbilities.con);
+  const initiativeTotal = dexMod + passiveTotals.initiative;
   const hasAcModifier = effectiveAC !== baseAC;
+
+  const traits: CharacterTraitsConfig = rawMetadata.characterTraits || {};
+  const walkSpeed = Math.max(0, (Number(traits.walkSpeed) || 30) + (passiveTotals.speedBonus || 0));
   const headerDarkvision = Math.max(
-    Number(rawMetadata.characterTraits?.darkvision) || 0,
+    Number(traits.darkvision) || 0,
     passiveTotals.darkvision || 0
   );
-  const concentratingSpell = (token.spells || []).find(s => s.isConcentration && s.isConcentrating);
+  const allResistances = Array.from(
+    new Set([...(traits.damageResistances || []), ...passiveTotals.activeResistances])
+  );
+  const allImmunities = Array.from(
+    new Set([...(traits.damageImmunities || []), ...passiveTotals.activeImmunities])
+  );
+  const allVulnerabilities = Array.from(
+    new Set([...(traits.damageVulnerabilities || []), ...passiveTotals.activeVulnerabilities])
+  );
+  const allCondImmunities = Array.from(
+    new Set([...(traits.conditionImmunities || []), ...passiveTotals.activeConditionImmunities])
+  );
+
+  // Level-up eligibility for both Milestone and XP modes
+  const currentLevel = token.level || 1;
+  const currentXp = Number(rawMetadata.xp) || 0;
+  const nextLevelXp = XP_THRESHOLDS[currentLevel + 1] || XP_THRESHOLDS[XP_THRESHOLDS.length - 1];
+  const isPartyOrPlayer = rawMetadata.sheetCategory === "player" || role === "PLAYER";
+  const canLevelUp =
+    !isReadOnly &&
+    currentLevel < 20 &&
+    (campaignSettings.levelingMode === "milestone"
+      ? isPartyOrPlayer && currentLevel < campaignSettings.partyLevel
+      : currentXp >= nextLevelXp);
+
+  const parsedLevelUpHpGain = parseInt(levelUpHpGainInput.trim(), 10);
+  const isLevelUpHpValid =
+    levelUpHpGainInput.trim() !== "" &&
+    !Number.isNaN(parsedLevelUpHpGain) &&
+    parsedLevelUpHpGain >= 1;
+
+  const openLevelUpDialog = () => {
+    playClickSound();
+    const die = (rawMetadata.hitDiceType as string) || "d8";
+    setLevelUpDie(die);
+    setLevelUpHpGainInput("");
+    setLevelUpHealCurrent(true);
+    setLevelUpOpen(true);
+  };
+
+  const confirmLevelUp = async () => {
+    if (!isLevelUpHpValid) return;
+    const nextLvl = Math.min(20, currentLevel + 1);
+    const gain = parsedLevelUpHpGain;
+    const prevHitDice =
+      rawMetadata.currentHitDice !== undefined ? Number(rawMetadata.currentHitDice) : currentLevel;
+
+    playLevelUpSound();
+    const updates: Record<string, any> = {
+      [LEVEL_METADATA_ID]: nextLvl,
+      [MAX_HEALTH_METADATA_ID]: token.maxHealth + gain,
+      hitDiceType: levelUpDie,
+      currentHitDice: Math.min(nextLvl, prevHitDice + 1),
+    };
+    if (levelUpHealCurrent) {
+      updates[HEALTH_METADATA_ID] = token.health + gain;
+    }
+    await updateMultipleTokenData(updates);
+    setLevelUpOpen(false);
+    showSheetToast(`已升至 Lv ${nextLvl}，生命上限 +${gain}`);
+  };
+
+  // Portrait gallery and lore editor actions for DM
+  const openPortraitLightbox = () => {
+    playClickSound();
+    setGalleryDraft([...portraitGallery]);
+    setLoreDraft(portraitLore);
+    setCustomUrlInput("");
+    setIsEditingPortrait(false);
+    setIsPreviewOpen(true);
+  };
+
+  const handlePickGalleryImages = async () => {
+    try {
+      const assets = await OBR.assets.downloadImages(true);
+      if (assets && assets.length > 0) {
+        const urls = assets
+          .map((a: any) => a?.image?.url)
+          .filter((u: unknown): u is string => typeof u === "string" && u.trim() !== "");
+        if (urls.length > 0) {
+          setGalleryDraft((prev) => Array.from(new Set([...prev, ...urls])));
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to pick OBR gallery images", e);
+    }
+  };
+
+  const handleSavePortraitConfig = async () => {
+    playClickSound();
+    const cleanedGallery = galleryDraft.map((u) => u.trim()).filter(Boolean);
+    const cleanedLore = loreDraft.trim();
+
+    await updateMultipleTokenData({
+      portraitGallery: cleanedGallery,
+      portraitLore: cleanedLore,
+    });
+
+    if (syncGroupId && syncPortraitToGroup) {
+      const count = await syncToGroup((item) => {
+        const m = { ...((item.metadata[PLUGIN_METADATA_ID] as any) || {}) };
+        m.portraitGallery = cleanedGallery;
+        m.portraitLore = cleanedLore;
+        item.metadata[PLUGIN_METADATA_ID] = m;
+      });
+      if (count > 0) {
+        showSheetToast(`已儲存並同步至同群組 ${count} 個棋子`);
+      } else {
+        showSheetToast("已儲存圖片與背景設定");
+      }
+    } else {
+      showSheetToast("已儲存圖片與背景設定");
+    }
+    setIsEditingPortrait(false);
+  };
+
+  const handleToggleRevealField = async (fieldId: string) => {
+    playClickSound();
+    const nextRevealed = revealedInfo.includes(fieldId)
+      ? revealedInfo.filter((x) => x !== fieldId)
+      : [...revealedInfo, fieldId];
+    await updateTokenData("revealedInfo", nextRevealed);
+
+    if (syncGroupId) {
+      await syncToGroup((item) => {
+        const m = { ...((item.metadata[PLUGIN_METADATA_ID] as any) || {}) };
+        m.revealedInfo = nextRevealed;
+        item.metadata[PLUGIN_METADATA_ID] = m;
+      });
+    }
+  };
+
+  // Temp HP hover breakdown items
+  const tempHpBreakdown: Array<{ label: string; detail: string }> = [
+    { label: "目前臨時生命", detail: `${token.tempHealth}` },
+  ];
+  if (rawMetadata.tempHpSource) {
+    tempHpBreakdown.push({ label: "來源紀錄", detail: String(rawMetadata.tempHpSource) });
+  }
+  if (activeForm && activeForm.tempHpMode) {
+    const formTempText =
+      activeForm.tempHpMode === "level_mult"
+        ? `等級 × ${activeForm.tempHpMult || 1}`
+        : activeForm.tempHpMode === "dice"
+        ? activeForm.tempHpDice || "擲骰"
+        : `${activeForm.tempHp || 0}`;
+    tempHpBreakdown.push({ label: `型態：${activeFormActionName}`, detail: formTempText });
+  }
+
+  const concentratingSpell = (token.spells || []).find(
+    (s) => s.isConcentration && s.isConcentrating
+  );
   const concConSave =
     getSaveBonus("con", effectiveAbilities, token.saves, token.level) +
     passiveTotals.all_saves +
@@ -441,11 +828,11 @@ export default function CharacterSheetApp({
   const endConcentrationFromHeader = async () => {
     playClickSound();
     const spellsKey = getPluginId("spells");
-    await OBR.scene.items.updateItems([tokenId], items => {
+    await OBR.scene.items.updateItems([tokenId], (items) => {
       if (items.length === 0) return;
       const item = items[0];
       const fullList = readShardedMetadataArray<CustomSpell>(item.metadata, spellsKey);
-      const nextList = fullList.map(sp => {
+      const nextList = fullList.map((sp) => {
         if (!sp.isConcentrating) return sp;
         const next = { ...sp, isConcentrating: false };
         delete next.activeCastLevel;
@@ -464,11 +851,37 @@ export default function CharacterSheetApp({
         <h2 className="text-xl font-black text-mirage-500">未公開角色卡</h2>
         <p className="text-sm font-medium text-mirage-400 mt-2">DM 隱藏了這張角色卡的詳細資訊</p>
         {onClose && (
-          <Button variant="secondary" onClick={() => { playClickSound(); onClose(); }} className="mt-8 rounded-full h-10 px-8 shadow-sm font-bold text-sm">返回列表</Button>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              playClickSound();
+              onClose();
+            }}
+            className="mt-8 rounded-full h-10 px-8 shadow-sm font-bold text-sm"
+          >
+            返回列表
+          </Button>
         )}
       </div>
     );
   }
+
+  const showReadonlyAc = isReadOnly && revealedInfo.includes("ac");
+  const readonlyRevealedSpeed = isReadOnly && revealedInfo.includes("speed");
+  const readonlyRevealedSenses = isReadOnly && revealedInfo.includes("senses");
+  const readonlyRevealedRes = isReadOnly && revealedInfo.includes("resistances") && allResistances.length > 0;
+  const readonlyRevealedImm = isReadOnly && revealedInfo.includes("immunities") && allImmunities.length > 0;
+  const readonlyRevealedVul = isReadOnly && revealedInfo.includes("vulnerabilities") && allVulnerabilities.length > 0;
+  const readonlyRevealedCond = isReadOnly && revealedInfo.includes("conditionImmunities") && allCondImmunities.length > 0;
+  const readonlyRevealedLang = isReadOnly && revealedInfo.includes("languages") && Boolean(traits.languages?.trim());
+  const hasAnyReadonlyIntel =
+    readonlyRevealedSpeed ||
+    readonlyRevealedSenses ||
+    readonlyRevealedRes ||
+    readonlyRevealedImm ||
+    readonlyRevealedVul ||
+    readonlyRevealedCond ||
+    readonlyRevealedLang;
 
   const stateValue = {
     token,
@@ -478,6 +891,8 @@ export default function CharacterSheetApp({
     isReadOnly,
     profBonus,
     viewMode,
+    campaignSettings,
+    syncGroupId,
   };
 
   const dispatchValue = {
@@ -487,74 +902,195 @@ export default function CharacterSheetApp({
     updateCompendiumData,
     updateTokenArrayItem,
     updateTokenObjectKey,
-    
-    // 記得加進來：
-    deleteTokenArrayItem, 
+    deleteTokenArrayItem,
+    syncToGroup,
   };
+
+  const nextProfBonus = getProficiencyBonus(Math.min(20, currentLevel + 1));
+  const isAsiLevel = [4, 8, 12, 16, 19].includes(currentLevel + 1);
 
   return (
     <TokenProvider stateValue={stateValue} dispatchValue={dispatchValue}>
       <div className="w-full flex flex-col bg-mirage-50 text-mirage-900 dark:bg-mirage-950 dark:text-mirage-50 font-sans pb-10">
+        {sheetToast && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[260] px-3.5 py-1.5 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black shadow-xl animate-in fade-in">
+            {sheetToast}
+          </div>
+        )}
+
         <div className="p-3.5 border-b border-mirage-200 dark:border-mirage-800 bg-white dark:bg-mirage-900 shadow-sm rounded-b-3xl z-10 relative">
-          <div className="flex justify-between items-center mb-3">
-            <div className="flex items-center gap-3">
-              {imageUrl ? (
-                <img 
-                  src={imageUrl} 
-                  onClick={() => { playClickSound(); setIsPreviewOpen(true); }}
-                  className="w-11 h-11 rounded-full object-cover border-2 border-mirage-100 dark:border-mirage-800 shadow-sm shrink-0 cursor-pointer hover:opacity-80 transition-opacity" 
-                />
-              ) : (
-                <div className="w-11 h-11 rounded-full bg-mirage-100 dark:bg-mirage-800 flex items-center justify-center shadow-sm shrink-0" />
-              )}
-              <div className="flex flex-col gap-0.5 min-w-0">
-                <h1 className="text-base font-black tracking-tight text-mirage-900 dark:text-mirage-50 truncate">{name}</h1>
+          <div className="flex justify-between items-center mb-3 gap-2">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="relative shrink-0">
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    onClick={openPortraitLightbox}
+                    className="w-11 h-11 rounded-full object-cover border-2 border-mirage-100 dark:border-mirage-800 shadow-sm cursor-pointer hover:opacity-85 hover:border-[#bb99ff] transition-all"
+                    title="點擊檢視角色美術圖與背景"
+                  />
+                ) : (
+                  <div
+                    onClick={role === "GM" ? openPortraitLightbox : undefined}
+                    className={cn(
+                      "w-11 h-11 rounded-full bg-mirage-100 dark:bg-mirage-800 flex items-center justify-center shadow-sm",
+                      role === "GM" && "cursor-pointer hover:border hover:border-[#bb99ff]"
+                    )}
+                  />
+                )}
+                {portraitGallery.length > 1 && (
+                  <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 px-1.5 py-0.2 rounded-full bg-[#2d3143] text-[#bb99ff] border border-white/15 text-[9px] font-mono font-black">
+                    {portraitGallery.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-0.5 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h1 className="text-base font-black tracking-tight text-mirage-900 dark:text-mirage-50 truncate">
+                    {name}
+                  </h1>
+                  {canLevelUp && (
+                    <button
+                      type="button"
+                      onClick={openLevelUpDialog}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black shadow-sm animate-pulse shrink-0 outline-none"
+                      title="點擊進行升級"
+                    >
+                      <DoubleArrowUpIcon className="size-3" />
+                      <span>升級</span>
+                    </button>
+                  )}
+                  {role === "GM" && syncGroupId && (
+                    <span
+                      title="此角色已綁定同型群組，切換動作開關與情報揭露將自動同步"
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/35 text-[9px] font-black shrink-0"
+                    >
+                      <Link2Icon className="size-2.5" />
+                    </span>
+                  )}
+                </div>
+
                 <div className="flex items-center gap-1.5 text-xs font-bold text-mirage-500 dark:text-mirage-400">
                   <span>Lv</span>
-                  <HeaderNumericInput isReadOnly={isReadOnly} value={token.level} onSave={(val: number) => updateTokenData(LEVEL_METADATA_ID, val)} className="w-9 h-5 text-center text-xs font-bold bg-mirage-100 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-mirage-300" />
-                  
-                  {/* ▼ 將遺失的熟練加值補回 ▼ */}
-                  <span className="ml-0.5 text-primary dark:text-primary-dark">熟練 +{profBonus}</span>
-                  {headerDarkvision > 0 && (
+                  <HeaderNumericInput
+                    isReadOnly={isReadOnly}
+                    value={token.level}
+                    onSave={(val: number) => updateTokenData(LEVEL_METADATA_ID, val)}
+                    className="w-9 h-5 text-center text-xs font-bold bg-mirage-100 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-mirage-300"
+                  />
+
+                  <span className="ml-0.5 text-primary dark:text-primary-dark">
+                    熟練 +{profBonus}
+                  </span>
+                  {headerDarkvision > 0 && (!isReadOnly || readonlyRevealedSenses) && (
                     <span className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 text-[10px] font-black">
                       <EyeVisionIcon className="size-3" />
                       <span>{headerDarkvision} 呎</span>
                     </span>
                   )}
-                  
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0 ml-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  playClickSound();
-                  rollDice("1d20", initiativeTotal, "先攻檢定", tokenId);
-                }}
-                className="h-7 rounded-full px-2.5 font-bold text-xs shadow-sm bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-mirage-700 dark:text-mirage-300 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors flex items-center gap-1"
-              >
-                <span>先攻</span>
-                <span
-                  className={cn(
-                    "font-black",
-                    passiveTotals.initiative !== 0 || effectiveStats.overriddenAbilities.dex
-                      ? "text-[#bb99ff]"
-                      : "text-primary dark:text-primary-dark"
-                  )}
+
+            <div className="flex items-center gap-1 shrink-0">
+              {!isReadOnly && (
+                <FloatingHoverCard
+                  cardWidth={195}
+                  content={
+                    <div className="flex flex-col gap-1">
+                      <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
+                        <span>先攻組成明細</span>
+                        <span>{formatModifier(initiativeTotal)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-gray-300">敏捷調整值</span>
+                        <span className="font-mono text-white">{formatModifier(dexMod)}</span>
+                      </div>
+                      {passiveTotals.initiative !== 0 && (
+                        <div className="flex items-center justify-between text-[11px] font-bold">
+                          <span className="text-gray-300">特性與狀態加值</span>
+                          <span className="font-mono text-[#bb99ff]">
+                            {formatModifier(passiveTotals.initiative)}
+                          </span>
+                        </div>
+                      )}
+                      {passiveTotals.advantageTargets.initiative && (
+                        <div className="text-[11px] font-black text-emerald-400 pt-0.5">
+                          先攻檢定具有優勢
+                        </div>
+                      )}
+                    </div>
+                  }
                 >
-                  {formatModifier(initiativeTotal)}
-                </span>
-                {passiveTotals.advantageTargets.initiative && (
-                  <span className="text-[10px] font-black text-emerald-400">優</span>
-                )}
-              </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      playClickSound();
+                      rollDice(
+  "1d20",
+  initiativeTotal,
+  "先攻檢定",
+  tokenId,
+  passiveTotals.advantageTargets.initiative ? "ADVANTAGE" : null,
+  name
+);
+                    }}
+                    className="h-7 rounded-full px-2.5 font-bold text-xs shadow-sm bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-mirage-700 dark:text-mirage-300 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors flex items-center gap-1"
+                  >
+                    <span>先攻</span>
+                    <span
+                      className={cn(
+                        "font-black",
+                        passiveTotals.initiative !== 0 || effectiveStats.overriddenAbilities.dex
+                          ? "text-[#bb99ff]"
+                          : "text-primary dark:text-primary-dark"
+                      )}
+                    >
+                      {formatModifier(initiativeTotal)}
+                    </span>
+                    {passiveTotals.advantageTargets.initiative && (
+                      <span className="text-[10px] font-black text-emerald-400">優</span>
+                    )}
+                  </Button>
+                </FloatingHoverCard>
+              )}
+
+              {role === "GM" && sheetPermission === "readonly" && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => {
+                    playClickSound();
+                    setRevealDrawerOpen((p) => !p);
+                  }}
+                  className={cn(
+                    "h-7 w-7 rounded-full shadow-sm border transition-colors",
+                    revealDrawerOpen || revealedInfo.length > 0
+                      ? "bg-amber-500/20 text-amber-400 border-amber-400/40"
+                      : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800"
+                  )}
+                  title="設定唯讀玩家可見情報"
+                >
+                  <EyeVisionIcon className="size-3.5" />
+                </Button>
+              )}
+
               {role === "GM" && (
-                <Button size="icon" variant="ghost" onClick={async () => { 
-                    playClickSound(); 
-                    const nextPerm = sheetPermission === "edit" ? "readonly" : sheetPermission === "readonly" ? "name_only" : sheetPermission === "name_only" ? "hidden" : "edit"; 
-                    
-                    // 同步更新權限並處理原生名稱清理
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={async () => {
+                    playClickSound();
+                    const nextPerm =
+                      sheetPermission === "edit"
+                        ? "readonly"
+                        : sheetPermission === "readonly"
+                        ? "name_only"
+                        : sheetPermission === "name_only"
+                        ? "hidden"
+                        : "edit";
+
                     await OBR.scene.items.updateItems([tokenId], (items) => {
                       for (const item of items) {
                         const pluginId = getPluginId("metadata");
@@ -563,35 +1099,33 @@ export default function CharacterSheetApp({
                         metadata.sheetPermission = nextPerm;
                         item.metadata[pluginId] = metadata;
 
-                        const namePluginId = getPluginId("name");
-                        const savedName = (item.metadata[namePluginId] as string) || "";
-                        const currentText = (item as any).text?.plainText || "";
-                        
-                        // Prioritize visible plainText over internal item.name to prevent reverting
-                        const currentItemName = currentText || item.name || "";
-                        
+                        const namePluginId = getPluginId(NAME_METADATA_ID);
+                        const savedName = ((item.metadata[namePluginId] as string) || "").trim();
+                        const currentText = ((item as any).text?.plainText || "").trim();
+                        const currentItemName = (item.name || "").trim();
+                        const activeVisibleName = currentText || currentItemName;
+
                         let realName = savedName;
                         if (actualCurrentPerm !== "hidden") {
-                          realName = currentItemName;
-                        } else if (currentItemName.trim() !== "") {
-                          realName = currentItemName;
+                          realName = activeVisibleName || savedName;
+                        } else if (activeVisibleName !== "") {
+                          realName = activeVisibleName;
                         }
-                        
+
                         if (nextPerm === "hidden") {
                           item.metadata[namePluginId] = realName;
                           item.name = "";
                           if ((item as any).text) (item as any).text.plainText = "";
-                        } else {
-                          if (realName) {
-                            item.metadata[namePluginId] = realName;
-                            item.name = realName;
-                            if ((item as any).text) (item as any).text.plainText = realName;
-                          }
+                        } else if (realName) {
+                          item.metadata[namePluginId] = realName;
+                          item.name = realName;
+                          if ((item as any).text) (item as any).text.plainText = realName;
                         }
                       }
                     });
                   }}
                   className="h-7 w-7 rounded-full shadow-sm bg-white dark:bg-mirage-900 text-mirage-600 dark:text-mirage-400 border border-mirage-200 dark:border-mirage-800 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors"
+                  title="切換玩家閱覽權限"
                 >
                   {sheetPermission === "edit" && <Pencil1Icon className="size-3.5" />}
                   {sheetPermission === "readonly" && <EyeOpenIcon className="size-3.5" />}
@@ -599,42 +1133,168 @@ export default function CharacterSheetApp({
                   {sheetPermission === "hidden" && <EyeClosedIcon className="size-3.5" />}
                 </Button>
               )}
+
               {onClose && (
-                <Button variant="secondary" onClick={() => { playClickSound(); onClose(); }} className="h-7 px-3 rounded-full font-bold text-xs shadow-sm bg-mirage-100 dark:bg-mirage-800 text-mirage-700 dark:text-mirage-300 border border-mirage-200 dark:border-mirage-700">返回</Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    playClickSound();
+                    onClose();
+                  }}
+                  className="h-7 px-3 rounded-full font-bold text-xs shadow-sm bg-mirage-100 dark:bg-mirage-800 text-mirage-700 dark:text-mirage-300 border border-mirage-200 dark:border-mirage-700"
+                >
+                  返回
+                </Button>
               )}
               {(onPrev || onNext) && (
                 <div className="flex items-center gap-0.5 bg-mirage-50 dark:bg-mirage-950 rounded-full p-0.5 border border-mirage-200 dark:border-mirage-800">
-                  <Button size="icon" variant="ghost" className="h-6 w-6 rounded-full text-mirage-500 hover:bg-white dark:hover:bg-mirage-800 shadow-sm" onClick={() => { playClickSound(); onPrev && onPrev(); }}><ChevronLeftIcon className="size-3.5" /></Button>
-                  <Button size="icon" variant="ghost" className="h-6 w-6 rounded-full text-mirage-500 hover:bg-white dark:hover:bg-mirage-800 shadow-sm" onClick={() => { playClickSound(); onNext && onNext(); }}><ChevronRightIcon className="size-3.5" /></Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6 rounded-full text-mirage-500 hover:bg-white dark:hover:bg-mirage-800 shadow-sm"
+                    onClick={() => {
+                      playClickSound();
+                      onPrev && onPrev();
+                    }}
+                  >
+                    <ChevronLeftIcon className="size-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6 rounded-full text-mirage-500 hover:bg-white dark:hover:bg-mirage-800 shadow-sm"
+                    onClick={() => {
+                      playClickSound();
+                      onNext && onNext();
+                    }}
+                  >
+                    <ChevronRightIcon className="size-3.5" />
+                  </Button>
                 </div>
               )}
             </div>
           </div>
 
-          <div className={cn("grid gap-2", isReadOnly ? "grid-cols-2 max-w-[240px] mx-auto" : "grid-cols-3")}>
+          {/* GM Progressive Info Reveal Drawer for Readonly Tokens */}
+          {role === "GM" && sheetPermission === "readonly" && revealDrawerOpen && (
+            <div className="mb-3 p-2.5 rounded-2xl bg-amber-500/10 border border-amber-400/35 flex flex-col gap-2 animate-in fade-in">
+              <div className="flex items-center justify-between text-[11px] font-black text-amber-500 dark:text-amber-300 px-0.5">
+                <span>
+                  漸進式情報揭露{syncGroupId ? "・自動同步同群組" : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRevealDrawerOpen(false)}
+                  className="text-mirage-400 hover:text-white outline-none"
+                >
+                  <Cross2Icon className="size-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {REVEALABLE_INFO_FIELDS.map((field) => {
+                  const active = revealedInfo.includes(field.id);
+                  return (
+                    <button
+                      key={field.id}
+                      type="button"
+                      onClick={() => handleToggleRevealField(field.id)}
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border transition-all outline-none",
+                        active
+                          ? "bg-amber-400 text-slate-950 border-amber-300"
+                          : "bg-white/70 dark:bg-mirage-950/70 text-mirage-500 dark:text-mirage-400 border-mirage-200 dark:border-mirage-800"
+                      )}
+                    >
+                      {active ? <EyeOpenIcon className="size-3" /> : <EyeClosedIcon className="size-3" />}
+                      <span>{field.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div
+            className={cn(
+              "grid gap-2",
+              isReadOnly && !showReadonlyAc ? "grid-cols-2 max-w-[240px] mx-auto" : "grid-cols-3"
+            )}
+          >
             <div className="flex flex-col items-center bg-red-50/70 dark:bg-red-950/30 border border-red-100 dark:border-red-900/50 rounded-2xl py-1 px-2">
-              <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5">生命值 HP</span>
+              <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5">
+                生命值 HP
+              </span>
               <div className="flex items-center gap-1 w-full justify-center">
                 {isReadOnly ? (
-                  <span className={cn("text-[13px] font-black py-1 tracking-widest", getHealthStatus(token.health, token.maxHealth).color)}>
+                  <span
+                    className={cn(
+                      "text-[13px] font-black py-1 tracking-widest",
+                      getHealthStatus(token.health, token.maxHealth).color
+                    )}
+                  >
                     {getHealthStatus(token.health, token.maxHealth).text}
                   </span>
                 ) : (
                   <>
-                    {/* 替換為 HeaderNumericInput */}
-                    <HeaderNumericInput isReadOnly={isReadOnly} value={token.health} onSave={(val: number) => updateTokenData(HEALTH_METADATA_ID, val)} className="w-9 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300" />
+                    <HeaderNumericInput
+                      isReadOnly={isReadOnly}
+                      value={token.health}
+                      onSave={(val: number) => updateTokenData(HEALTH_METADATA_ID, val)}
+                      className="w-9 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300"
+                    />
                     <span className="text-[10px] font-bold text-red-300">/</span>
-                    <HeaderNumericInput isReadOnly={isReadOnly} value={token.maxHealth} onSave={(val: number) => updateTokenData(MAX_HEALTH_METADATA_ID, val)} className="w-9 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300" />
+                    <HeaderNumericInput
+                      isReadOnly={isReadOnly}
+                      value={token.maxHealth}
+                      onSave={(val: number) => updateTokenData(MAX_HEALTH_METADATA_ID, val)}
+                      className="w-9 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300"
+                    />
                   </>
                 )}
               </div>
             </div>
-            <div className="flex flex-col items-center bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 rounded-2xl py-1 px-2">
-              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">臨時 Temp</span>
-              {/* 替換為 HeaderNumericInput */}
-              <HeaderNumericInput isReadOnly={isReadOnly} value={token.tempHealth} onSave={(val: number) => updateTokenData(TEMP_HEALTH_METADATA_ID, val)} className={cn("w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0", isReadOnly ? "focus:ring-0" : "focus:ring-1 focus:ring-emerald-300")} />
-            </div>
-            {!isReadOnly && (
+
+            <FloatingHoverCard
+              className="w-full block"
+              cardWidth={220}
+              content={
+                <div className="flex flex-col gap-1">
+                  <div className="font-black text-emerald-400 border-b border-white/10 pb-1 mb-0.5 flex items-center justify-between">
+                    <span>臨時生命明細</span>
+                    <span>{token.tempHealth}</span>
+                  </div>
+                  {tempHpBreakdown.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 text-[11px] font-bold"
+                    >
+                      <span className="text-gray-300 truncate">{item.label}</span>
+                      <span className="text-white shrink-0 font-mono">{item.detail}</span>
+                    </div>
+                  ))}
+                  <div className="text-[10px] text-gray-400 pt-1 border-t border-white/10 leading-relaxed">
+                    受到傷害時優先扣除，多來源不疊加，長休結束歸零。
+                  </div>
+                </div>
+              }
+            >
+              <div className="w-full flex flex-col items-center bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/50 rounded-2xl py-1 px-2">
+                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 mb-0.5">
+                  臨時 Temp
+                </span>
+                <HeaderNumericInput
+                  isReadOnly={isReadOnly}
+                  value={token.tempHealth}
+                  onSave={(val: number) => updateTokenData(TEMP_HEALTH_METADATA_ID, val)}
+                  className={cn(
+                    "w-10 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0",
+                    isReadOnly ? "focus:ring-0" : "focus:ring-1 focus:ring-emerald-300"
+                  )}
+                />
+              </div>
+            </FloatingHoverCard>
+
+            {(!isReadOnly || showReadonlyAc) && (
               <FloatingHoverCard
                 className="w-full block"
                 cardWidth={210}
@@ -644,12 +1304,21 @@ export default function CharacterSheetApp({
                       <span>護甲組成明細</span>
                       <span>{effectiveAC}</span>
                     </div>
-                    {acBreakdown.map((item, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                        <span className="text-gray-300 truncate">{item.label}</span>
-                        <span className="text-white shrink-0 font-mono">{item.detail}</span>
+                    {isReadOnly ? (
+                      <div className="text-[11px] font-bold text-gray-300">
+                        已確認此目標護甲等級為 {effectiveAC}
                       </div>
-                    ))}
+                    ) : (
+                      acBreakdown.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between gap-2 text-[11px] font-bold"
+                        >
+                          <span className="text-gray-300 truncate">{item.label}</span>
+                          <span className="text-white shrink-0 font-mono">{item.detail}</span>
+                        </div>
+                      ))
+                    )}
                   </div>
                 }
               >
@@ -657,24 +1326,30 @@ export default function CharacterSheetApp({
                   <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">
                     護甲 AC
                   </span>
-                  <div className="flex items-center justify-center gap-1">
-                    {hasAcModifier && (
-                      <span className="text-sm font-black text-[#bb99ff] px-1">
-                        {effectiveAC}
-                      </span>
-                    )}
-                    <HeaderNumericInput
-                      isReadOnly={isReadOnly}
-                      value={token.armorClass}
-                      onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)}
-                      className={cn(
-                        "h-6 text-center text-xs font-bold rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300",
-                        hasAcModifier
-                          ? "w-8 bg-mirage-200/70 dark:bg-mirage-950/70 text-mirage-400 line-through opacity-75"
-                          : "w-10 bg-white dark:bg-mirage-950"
+                  {isReadOnly ? (
+                    <span className="h-6 flex items-center justify-center text-sm font-black text-blue-500 dark:text-blue-300">
+                      {effectiveAC}
+                    </span>
+                  ) : (
+                    <div className="flex items-center justify-center gap-1">
+                      {hasAcModifier && (
+                        <span className="text-sm font-black text-[#bb99ff] px-1">
+                          {effectiveAC}
+                        </span>
                       )}
-                    />
-                  </div>
+                      <HeaderNumericInput
+                        isReadOnly={isReadOnly}
+                        value={token.armorClass}
+                        onSave={(val: number) => updateTokenData(ARMOR_CLASS_METADATA_ID, val)}
+                        className={cn(
+                          "h-6 text-center text-xs font-bold rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-blue-300",
+                          hasAcModifier
+                            ? "w-8 bg-mirage-200/70 dark:bg-mirage-950/70 text-mirage-400 line-through opacity-75"
+                            : "w-10 bg-white dark:bg-mirage-950"
+                        )}
+                      />
+                    </div>
+                  )}
                 </div>
               </FloatingHoverCard>
             )}
@@ -694,7 +1369,9 @@ export default function CharacterSheetApp({
                 <ConcentrationIcon className="size-3.5 text-emerald-400 shrink-0 animate-pulse" />
                 <span className="text-xs font-black text-emerald-300 truncate">
                   專注：{concentratingSpell.name}
-                  {concentratingSpell.activeCastLevel ? `・${concentratingSpell.activeCastLevel}環` : ""}
+                  {concentratingSpell.activeCastLevel
+                    ? `・${concentratingSpell.activeCastLevel}環`
+                    : ""}
                 </span>
               </button>
               <div className="flex items-center gap-1 shrink-0">
@@ -724,14 +1401,136 @@ export default function CharacterSheetApp({
           )}
         </div>
 
-        {/* 狀態綁定 */}
+        {/* Main Content: Progressive Intel Card for Readonly Players, or Full 5-Tab Sheet */}
         {isReadOnly ? (
-          <div className="w-full flex flex-col mt-3 px-3">
-            <div className="flex items-center justify-between w-full mb-3">
-              <div className="text-sm font-black text-mirage-700 dark:text-mirage-300 pl-2">角色動作與特性</div>
+          <div className="w-full flex flex-col mt-3 px-3 gap-3">
+            {hasAnyReadonlyIntel && (
+              <div className="p-3 rounded-2xl bg-white dark:bg-mirage-900/70 border border-mirage-200 dark:border-mirage-800 shadow-sm flex flex-col gap-2">
+                <span className="text-[11px] font-black text-[#bb99ff]">已掌握情報</span>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
+                  {readonlyRevealedSpeed && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30">
+                      <SpeedBootIcon />
+                      <span>
+                        步行 {walkSpeed} 呎
+                        {traits.flySpeed ? `・飛行 ${traits.flySpeed}` : ""}
+                        {traits.swimSpeed ? `・游泳 ${traits.swimSpeed}` : ""}
+                        {traits.climbSpeed ? `・攀爬 ${traits.climbSpeed}` : ""}
+                      </span>
+                    </span>
+                  )}
+
+                  {readonlyRevealedSenses && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
+                      <EyeVisionIcon />
+                      <span>
+                        {[
+                          headerDarkvision > 0 ? `黑暗視覺 ${headerDarkvision} 呎` : "",
+                          Math.max(Number(traits.blindsight) || 0, passiveTotals.blindsight) > 0
+                            ? `盲視 ${Math.max(Number(traits.blindsight) || 0, passiveTotals.blindsight)} 呎`
+                            : "",
+                          Math.max(Number(traits.tremorsense) || 0, passiveTotals.tremorsense) > 0
+                            ? `震顫感知 ${Math.max(Number(traits.tremorsense) || 0, passiveTotals.tremorsense)} 呎`
+                            : "",
+                          Math.max(Number(traits.truesight) || 0, passiveTotals.truesight) > 0
+                            ? `真實視覺 ${Math.max(Number(traits.truesight) || 0, passiveTotals.truesight)} 呎`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join("、") || "一般視覺"}
+                      </span>
+                    </span>
+                  )}
+
+                  {readonlyRevealedRes &&
+                    allResistances.map((r) => (
+                      <span
+                        key={`res-${r}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30"
+                      >
+                        <ResistShieldIcon />
+                        <span>抗性：{DAMAGE_TYPES[r] || r}</span>
+                      </span>
+                    ))}
+
+                  {readonlyRevealedImm &&
+                    allImmunities.map((im) => (
+                      <span
+                        key={`imm-${im}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30"
+                      >
+                        <ImmunityStarIcon />
+                        <span>免疫：{DAMAGE_TYPES[im] || im}</span>
+                      </span>
+                    ))}
+
+                  {readonlyRevealedVul &&
+                    allVulnerabilities.map((v) => (
+                      <span
+                        key={`vul-${v}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/30"
+                      >
+                        <VulnerableCrackIcon />
+                        <span>弱點：{DAMAGE_TYPES[v] || v}</span>
+                      </span>
+                    ))}
+
+                  {readonlyRevealedCond &&
+                    allCondImmunities.map((ci) => (
+                      <span
+                        key={`ci-${ci}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-400/30"
+                      >
+                        <ConditionBanIcon />
+                        <span>免疫狀態：{CONDITIONS_2024[ci] || ci}</span>
+                      </span>
+                    ))}
+
+                  {readonlyRevealedLang && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                      <LanguageBubbleIcon />
+                      <span>{traits.languages}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between w-full">
+              <div className="text-sm font-black text-mirage-700 dark:text-mirage-300 pl-2">
+                已知動作與特性
+              </div>
               <div className="ml-2 flex items-center gap-0.5 bg-white dark:bg-mirage-900 rounded-full p-1 h-10 shrink-0 border border-mirage-200 dark:border-mirage-800 shadow-sm">
-                <button onClick={() => { playClickSound(); setViewMode("list"); }} className={cn("p-1.5 rounded-full transition-all outline-none", viewMode === "list" ? "bg-mirage-100 dark:bg-mirage-800 text-primary" : "text-mirage-400 hover:text-mirage-600")} title="條列檢視"><ListBulletIcon className="size-4" /></button>
-                <button onClick={() => { playClickSound(); setViewMode("grid"); }} className={cn("p-1.5 rounded-full transition-all outline-none", viewMode === "grid" ? "bg-mirage-100 dark:bg-mirage-800 text-primary" : "text-mirage-400 hover:text-mirage-600")} title="網格檢視"><GridIcon className="size-4" /></button>
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    setViewMode("list");
+                  }}
+                  className={cn(
+                    "p-1.5 rounded-full transition-all outline-none",
+                    viewMode === "list"
+                      ? "bg-mirage-100 dark:bg-mirage-800 text-primary"
+                      : "text-mirage-400 hover:text-mirage-600"
+                  )}
+                  title="條列檢視"
+                >
+                  <ListBulletIcon className="size-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    setViewMode("grid");
+                  }}
+                  className={cn(
+                    "p-1.5 rounded-full transition-all outline-none",
+                    viewMode === "grid"
+                      ? "bg-mirage-100 dark:bg-mirage-800 text-primary"
+                      : "text-mirage-400 hover:text-mirage-600"
+                  )}
+                  title="網格檢視"
+                >
+                  <GridIcon className="size-4" />
+                </button>
               </div>
             </div>
             <ActionsTab />
@@ -740,115 +1539,461 @@ export default function CharacterSheetApp({
           <Tabs value={sheetTab} onValueChange={setSheetTab} className="w-full flex flex-col mt-3 px-3">
             <div className="flex items-center justify-between w-full mb-3">
               <TabsList className="flex-grow grid grid-cols-5 rounded-full bg-white dark:bg-mirage-900 p-1 h-10 shadow-sm border border-mirage-200 dark:border-mirage-800">
-                <TabsTrigger value="stats" className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1" onClick={playClickSound}>屬性</TabsTrigger>
-                <TabsTrigger value="actions" className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1" onClick={playClickSound}>動作</TabsTrigger>
-                <TabsTrigger value="spells" className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1" onClick={playClickSound}>法術</TabsTrigger>
-                <TabsTrigger value="inventory" className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1" onClick={playClickSound}>背包</TabsTrigger>
-                <TabsTrigger value="info" className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1" onClick={playClickSound}>紀錄</TabsTrigger>
+                <TabsTrigger
+                  value="stats"
+                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  onClick={playClickSound}
+                >
+                  屬性
+                </TabsTrigger>
+                <TabsTrigger
+                  value="actions"
+                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  onClick={playClickSound}
+                >
+                  動作
+                </TabsTrigger>
+                <TabsTrigger
+                  value="spells"
+                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  onClick={playClickSound}
+                >
+                  法術
+                </TabsTrigger>
+                <TabsTrigger
+                  value="inventory"
+                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  onClick={playClickSound}
+                >
+                  背包
+                </TabsTrigger>
+                <TabsTrigger
+                  value="info"
+                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  onClick={playClickSound}
+                >
+                  紀錄
+                </TabsTrigger>
               </TabsList>
               <div className="ml-2 flex items-center gap-0.5 bg-white dark:bg-mirage-900 rounded-full p-1 h-10 shrink-0 border border-mirage-200 dark:border-mirage-800 shadow-sm">
-                <button onClick={() => { playClickSound(); setViewMode("list"); }} className={cn("p-1.5 rounded-full transition-colors outline-none", viewMode === "list" ? "bg-[#bb99ff] text-mirage-900 shadow-sm" : "text-mirage-400 hover:text-mirage-600")} title="條列檢視"><ListBulletIcon className="size-4" /></button>
-                <button onClick={() => { playClickSound(); setViewMode("grid"); }} className={cn("p-1.5 rounded-full transition-colors outline-none", viewMode === "grid" ? "bg-[#bb99ff] text-mirage-900 shadow-sm" : "text-mirage-400 hover:text-mirage-600")} title="網格檢視"><GridIcon className="size-4" /></button>
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    setViewMode("list");
+                  }}
+                  className={cn(
+                    "p-1.5 rounded-full transition-colors outline-none",
+                    viewMode === "list"
+                      ? "bg-[#bb99ff] text-mirage-900 shadow-sm"
+                      : "text-mirage-400 hover:text-mirage-600"
+                  )}
+                  title="條列檢視"
+                >
+                  <ListBulletIcon className="size-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    playClickSound();
+                    setViewMode("grid");
+                  }}
+                  className={cn(
+                    "p-1.5 rounded-full transition-colors outline-none",
+                    viewMode === "grid"
+                      ? "bg-[#bb99ff] text-mirage-900 shadow-sm"
+                      : "text-mirage-400 hover:text-mirage-600"
+                  )}
+                  title="網格檢視"
+                >
+                  <GridIcon className="size-4" />
+                </button>
               </div>
             </div>
 
-            <TabsContent value="stats" className="m-0"><StatsTab /></TabsContent>
-            <TabsContent value="actions" className="m-0"><ActionsTab /></TabsContent>
-            <TabsContent value="spells" className="m-0"><SpellsTab /></TabsContent>
-            <TabsContent value="inventory" className="m-0"><InventoryTab /></TabsContent>
-            <TabsContent value="info" className="m-0"><InfoTab /></TabsContent>
+            <TabsContent value="stats" className="m-0">
+              <StatsTab />
+            </TabsContent>
+            <TabsContent value="actions" className="m-0">
+              <ActionsTab />
+            </TabsContent>
+            <TabsContent value="spells" className="m-0">
+              <SpellsTab />
+            </TabsContent>
+            <TabsContent value="inventory" className="m-0">
+              <InventoryTab />
+            </TabsContent>
+            <TabsContent value="info" className="m-0">
+              <InfoTab />
+            </TabsContent>
           </Tabs>
         )}
-        {isPreviewOpen && imageUrl && (
-        <div 
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-200"
-          onClick={() => { playClickSound(); setIsPreviewOpen(false); }}
-        >
-          <div className="relative max-w-full max-h-full flex items-center justify-center">
-            <img 
-              src={imageUrl} 
-              className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg shadow-2xl animate-in zoom-in-95" 
-              alt={name}
-              onClick={(e) => e.stopPropagation()}
-            />
-            <Button 
-              variant="ghost" 
-              size="icon" 
-              className="absolute top-2 right-2 h-8 w-8 rounded-full bg-mirage-900/50 hover:bg-mirage-900/80 text-white"
-              onClick={(e) => { e.stopPropagation(); playClickSound(); setIsPreviewOpen(false); }}
-            >
-              <Cross2Icon className="size-4" />
-            </Button>
-          </div>
-        </div>
-      )}
 
-      {concModalOpen && concentratingSpell && (
-        <div
-          onClick={() => setConcModalOpen(false)}
-          className="fixed inset-0 z-[180] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-full max-w-[320px] rounded-3xl bg-white dark:bg-mirage-950 border border-emerald-400/40 p-4 shadow-2xl flex flex-col gap-3 animate-in zoom-in-95 duration-150"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <ConcentrationIcon className="size-4 text-emerald-400 shrink-0" />
-                <h3 className="text-sm font-black truncate">{concentratingSpell.name}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setConcModalOpen(false)}
-                className="text-mirage-400 hover:text-white outline-none"
-              >
-                <Cross2Icon className="size-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="flex-1 flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
-                <span className="text-[11px] font-black text-rose-400 shrink-0">受傷</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={concDamageInput}
-                  onChange={e => setConcDamageInput(e.target.value)}
-                  placeholder="輸入傷害"
-                  className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
-                />
-              </div>
-              <div className="h-9 px-3.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-xs font-black text-emerald-300 font-mono shrink-0">
-                DC {computedConcDc}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
+        {/* Full-artwork multi-image gallery lightbox with lore and DM management */}
+        <LightboxOverlay
+          open={isPreviewOpen}
+          src={imageUrl || null}
+          images={isEditingPortrait && galleryDraft.length > 0 ? galleryDraft : displayGallery}
+          title={name}
+          description={isEditingPortrait ? undefined : portraitLore}
+          onClose={() => {
+            playClickSound();
+            setIsEditingPortrait(false);
+            setIsPreviewOpen(false);
+          }}
+          headerActions={
+            role === "GM" ? (
               <button
                 type="button"
                 onClick={() => {
                   playClickSound();
-                  rollDice("1d20", concConSave, `維持專注 DC ${computedConcDc}`);
+                  setIsEditingPortrait((p) => !p);
                 }}
-                className="w-full h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all outline-none shadow-sm"
+                className={cn(
+                  "px-2.5 py-1 rounded-full text-xs font-black transition-colors outline-none flex items-center gap-1 mr-1",
+                  isEditingPortrait
+                    ? "bg-[#bb99ff] text-slate-950"
+                    : "bg-white/10 hover:bg-white/20 text-gray-200"
+                )}
               >
-                擲體質豁免 {formatModifier(concConSave)}
+                <ImageIcon className="size-3.5" />
+                <span>{isEditingPortrait ? "結束設定" : "設定圖片與背景"}</span>
               </button>
-              {!isReadOnly && (
+            ) : undefined
+          }
+          footerExtra={
+            role === "GM" && isEditingPortrait ? (
+              <div className="rounded-2xl bg-[#1e2235] border border-white/15 p-3.5 flex flex-col gap-3 text-white">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-black text-[#bb99ff]">
+                    角色展示圖片清單，留空則顯示原版頭像
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handlePickGalleryImages}
+                      className="h-7 px-3 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black flex items-center gap-1 hover:opacity-90 outline-none"
+                    >
+                      <PlusIcon className="size-3.5" />
+                      <span>從圖庫選圖</span>
+                    </button>
+                    {imageUrl && !galleryDraft.includes(imageUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setGalleryDraft((prev) => [...prev, imageUrl]);
+                        }}
+                        className="h-7 px-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-200 outline-none"
+                      >
+                        加入原頭像
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={customUrlInput}
+                    onChange={(e) => setCustomUrlInput(e.target.value)}
+                    placeholder="或貼上外部圖片網址後按加入..."
+                    className="flex-1 min-w-0 h-8 rounded-full bg-black/40 border border-white/15 px-3 text-xs font-bold text-white outline-none focus:border-[#bb99ff]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customUrlInput.trim()}
+                    onClick={() => {
+                      playClickSound();
+                      const u = customUrlInput.trim();
+                      if (u) {
+                        setGalleryDraft((prev) => (prev.includes(u) ? prev : [...prev, u]));
+                        setCustomUrlInput("");
+                      }
+                    }}
+                    className="h-8 px-3 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-35 text-xs font-bold outline-none"
+                  >
+                    加入網址
+                  </button>
+                </div>
+
+                {galleryDraft.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto py-1">
+                    {galleryDraft.map((url, idx) => (
+                      <div
+                        key={`${url}-${idx}`}
+                        className="relative w-14 h-14 rounded-xl overflow-hidden border border-white/20 shrink-0 group"
+                      >
+                        <img
+                          src={url}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          draggable={false}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClickSound();
+                            setGalleryDraft((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          title="移除圖片"
+                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/75 hover:bg-rose-500 text-white flex items-center justify-center outline-none"
+                        >
+                          <TrashIcon className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] font-bold text-gray-300">
+                    角色外觀與背景故事，開啟圖片後於下方呈現
+                  </span>
+                  <textarea
+                    value={loreDraft}
+                    onChange={(e) => setLoreDraft(e.target.value)}
+                    rows={3}
+                    placeholder="輸入角色的背景故事、外貌特徵或人物小傳..."
+                    className="w-full rounded-xl bg-black/40 border border-white/15 p-2.5 text-xs text-gray-100 outline-none resize-none focus:border-[#bb99ff] leading-relaxed select-text"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  {syncGroupId ? (
+                    <label className="flex items-center gap-2 text-xs font-bold text-violet-300 cursor-pointer">
+                      <Checkbox
+                        checked={syncPortraitToGroup}
+                        onCheckedChange={(chk) => setSyncPortraitToGroup(Boolean(chk))}
+                      />
+                      <span>同步至同型群組</span>
+                    </label>
+                  ) : (
+                    <div />
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingPortrait(false)}
+                      className="h-8 px-4 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-300 outline-none"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSavePortraitConfig}
+                      className="h-8 px-5 rounded-full bg-[#bb99ff] hover:opacity-90 text-slate-950 text-xs font-black flex items-center gap-1 outline-none"
+                    >
+                      <CheckIcon className="size-3.5" />
+                      <span>儲存設定</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : undefined
+          }
+        />
+
+        {/* 2024 Guided Level-Up Modal */}
+        {levelUpOpen && (
+          <div
+            onClick={() => setLevelUpOpen(false)}
+            className="fixed inset-0 z-[190] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[350px] rounded-3xl bg-white dark:bg-mirage-950 border border-amber-400/50 p-4 shadow-2xl flex flex-col gap-3 animate-in zoom-in-95 duration-150"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <DoubleArrowUpIcon className="size-4 text-amber-400" />
+                  <h3 className="text-sm font-black">
+                    角色升級：Lv {currentLevel} → Lv {currentLevel + 1}
+                  </h3>
+                </div>
                 <button
                   type="button"
-                  onClick={endConcentrationFromHeader}
-                  className="w-full h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-400/35 font-black text-xs transition-all outline-none"
+                  onClick={() => setLevelUpOpen(false)}
+                  className="text-mirage-400 hover:text-white outline-none"
                 >
-                  豁免失敗・結束專注
+                  <Cross2Icon className="size-4" />
                 </button>
-              )}
+              </div>
+
+              <div className="flex flex-col gap-2.5 p-3 rounded-2xl bg-mirage-50 dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-mirage-500">職業生命骰</span>
+                  <div className="flex items-center gap-1">
+                    {["d6", "d8", "d10", "d12"].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setLevelUpDie(d);
+                        }}
+                        className={cn(
+                          "px-2.5 py-0.5 rounded-full text-[11px] font-black border transition-colors outline-none",
+                          levelUpDie === d
+                            ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff]"
+                            : "bg-white dark:bg-mirage-950 text-mirage-500 border-mirage-200 dark:border-mirage-800"
+                        )}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    rollDice(`1${levelUpDie}`, conMod, "升級生命值", tokenId);
+                  }}
+                  className="w-full h-9 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-500 dark:text-emerald-300 border border-emerald-400/35 text-xs font-black flex items-center justify-center gap-1.5 transition-colors outline-none"
+                >
+                  <DiceD20Icon className="size-3.5" />
+                  <span>擲 1{levelUpDie}{formatModifier(conMod)} 生命骰</span>
+                </button>
+
+                <div className="flex items-center justify-between bg-white dark:bg-mirage-950 rounded-full px-3.5 h-9 border border-mirage-200 dark:border-mirage-800 focus-within:border-[#bb99ff] transition-colors">
+                  <span className="text-xs font-bold text-mirage-500 shrink-0">本次生命上限增加</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="輸入點數"
+                    value={levelUpHpGainInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (/^\d*$/.test(raw)) {
+                        setLevelUpHpGainInput(raw);
+                      }
+                    }}
+                    className="w-20 text-right font-mono text-sm font-black text-emerald-500 placeholder:text-mirage-400 placeholder:font-sans placeholder:text-xs bg-transparent outline-none"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-bold text-mirage-600 dark:text-mirage-300 cursor-pointer pt-0.5">
+                  <Checkbox
+                    checked={levelUpHealCurrent}
+                    onCheckedChange={(chk) => setLevelUpHealCurrent(Boolean(chk))}
+                  />
+                  <span>同步增加目前生命值</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
+                <span className="px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400">
+                  生命骰上限 +1
+                </span>
+                {nextProfBonus > profBonus && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400">
+                    熟練加值 +{profBonus} → +{nextProfBonus}
+                  </span>
+                )}
+                {isAsiLevel && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300">
+                    本級可選屬性值提升或專長
+                  </span>
+                )}
+                {token.spellcastingAbility !== "none" && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#bb99ff]/20 text-[#bb99ff]">
+                    升級後記得調整法術位與準備數量
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setLevelUpOpen(false)}
+                  className="h-9 px-4 rounded-full text-xs font-bold text-mirage-400 hover:text-mirage-900 dark:hover:text-white hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors outline-none"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={!isLevelUpHpValid}
+                  onClick={confirmLevelUp}
+                  style={
+                    isLevelUpHpValid
+                      ? { backgroundColor: "#fbbf24", color: "#0f172a" }
+                      : undefined
+                  }
+                  className="h-9 px-5 rounded-full font-black text-xs shadow-sm transition-opacity hover:opacity-90 disabled:opacity-35 disabled:bg-mirage-300 dark:disabled:bg-mirage-800 disabled:text-mirage-500 outline-none"
+                >
+                  確認升至 Lv {currentLevel + 1}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-    </div>
-  </TokenProvider>
+        {/* Concentration Constitution Save Modal */}
+        {concModalOpen && concentratingSpell && (
+          <div
+            onClick={() => setConcModalOpen(false)}
+            className="fixed inset-0 z-[180] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[320px] rounded-3xl bg-white dark:bg-mirage-950 border border-emerald-400/40 p-4 shadow-2xl flex flex-col gap-3 animate-in zoom-in-95 duration-150"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <ConcentrationIcon className="size-4 text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-black truncate">{concentratingSpell.name}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConcModalOpen(false)}
+                  className="text-mirage-400 hover:text-white outline-none"
+                >
+                  <Cross2Icon className="size-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+                  <span className="text-[11px] font-black text-rose-400 shrink-0">受傷</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={concDamageInput}
+                    onChange={(e) => setConcDamageInput(e.target.value)}
+                    placeholder="輸入傷害"
+                    className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
+                  />
+                </div>
+                <div className="h-9 px-3.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-xs font-black text-emerald-300 font-mono shrink-0">
+                  DC {computedConcDc}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    rollDice("1d20", concConSave, `維持專注 DC ${computedConcDc}`, tokenId);
+                  }}
+                  className="w-full h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all outline-none shadow-sm"
+                >
+                  擲體質豁免 {formatModifier(concConSave)}
+                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={endConcentrationFromHeader}
+                    className="w-full h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-400/35 font-black text-xs transition-all outline-none"
+                  >
+                    豁免失敗・結束專注
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </TokenProvider>
   );
 }

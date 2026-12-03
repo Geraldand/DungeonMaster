@@ -39,7 +39,9 @@ import {
   computeEffectiveStats,
   openActionWorkshopModal,
   getActionForms,
-  MorphIcon
+  MorphIcon,
+  readShardedMetadataArray,
+  saveCompactMetadataArray
 } from "../SheetComponents";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
@@ -59,6 +61,7 @@ const QUICK_ACTION_TYPE_FILTERS = [
   { id: "feature", label: "特性", dot: "bg-cyan-400", activeClass: "bg-cyan-500/25 text-cyan-300 shadow-sm" },
   { id: "free_action", label: "物品", dot: "bg-amber-400", activeClass: "bg-amber-500/25 text-amber-300 shadow-sm" }
 ];
+
 function evaluateFormTempHp(form: FormSwitchConfig, level: number): number {
   const mode = form.tempHpMode || "fixed";
   if (mode === "level_mult") {
@@ -87,6 +90,7 @@ function evaluateFormTempHp(form: FormSwitchConfig, level: number): number {
   }
   return Math.max(0, Number(form.tempHp) || 0);
 }
+
 function SortableTagItem({ tag }: { tag: string }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tag });
   const style = {
@@ -113,8 +117,14 @@ function SortableTagItem({ tag }: { tag: string }) {
 }
 
 export default function ActionsTab() {
-  const { token, role, isReadOnly, profBonus, viewMode } = useTokenState();
-  const { updateTokenData, updateMultipleTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
+  const { token, role, isReadOnly, profBonus, viewMode, campaignSettings, syncGroupId } = useTokenState();
+  const {
+    updateTokenData,
+    updateMultipleTokenData,
+    updateTokenArrayItem,
+    deleteTokenArrayItem,
+    syncToGroup
+  } = useTokenDispatch() as any;
 
   const [selectedTag, setSelectedTag] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<string>("all");
@@ -133,6 +143,7 @@ export default function ActionsTab() {
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
+  const canCastEmbers = role === "GM" || campaignSettings.allowPlayerEmbers;
   const rawMetadata = (token.item.metadata[PLUGIN_METADATA_ID] as Record<string, unknown>) || {};
   const hiddenTags = (rawMetadata.hiddenTags as string[]) || [];
   const savedTagOrder = (rawMetadata.tagOrder as string[]) || [];
@@ -196,14 +207,12 @@ export default function ActionsTab() {
 
   const hasBasicActions = visibleActionsPool.some(a => (a.tag || "") === "基礎");
 
-  // Auto-reset locked tag if that category becomes empty
   useEffect(() => {
     if (selectedTag !== "all" && !nonBasicTags.includes(selectedTag)) {
       setSelectedTag("all");
     }
   }, [selectedTag, nonBasicTags]);
 
-  // Smooth continuous marquee auto-scroll when viewing all categories
   useEffect(() => {
     if (selectedTag !== "all") return;
     let rafId: number;
@@ -252,7 +261,6 @@ export default function ActionsTab() {
     };
   }, [selectedTag, nonBasicTags.length]);
 
-  // Non-passive wheel listener for responsive horizontal scrolling while hovering marquee
   useEffect(() => {
     const el = marqueeRef.current;
     if (!el) return;
@@ -269,7 +277,7 @@ export default function ActionsTab() {
     return () => el.removeEventListener("wheel", handleWheel);
   }, [nonBasicTags.length]);
 
-  // Scheme 1: Single active form mutual exclusion with non-destructive stats and safe image swap
+  // Single active form mutual exclusion using compact sharded storage
   const applyFormSelection = async (act: CustomAction, chosenForm: FormSwitchConfig | null) => {
     playChangingSound();
     const actionsKey = getPluginId("actions");
@@ -278,12 +286,9 @@ export default function ActionsTab() {
       if (items.length === 0) return;
       const item = items[0] as any;
       const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
-      const baseArr = Array.isArray(item.metadata[actionsKey])
-        ? [...(item.metadata[actionsKey] as any[])]
-        : [];
+      const fullList = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey);
 
       if (chosenForm) {
-        // Backup original map token image and scale once before any form swaps them
         if (!meta.formImageBackup) {
           meta.formImageBackup = {
             image: item.image ? { ...item.image } : undefined,
@@ -297,13 +302,13 @@ export default function ActionsTab() {
 
         const gainedTempHp = evaluateFormTempHp(chosenForm, token.level || 1);
         if (gainedTempHp > 0) {
-          meta[TEMP_HEALTH_METADATA_ID] = Math.max(
-            Number(meta[TEMP_HEALTH_METADATA_ID]) || 0,
-            gainedTempHp
-          );
+          const prevTemp = Number(meta[TEMP_HEALTH_METADATA_ID]) || 0;
+          if (gainedTempHp >= prevTemp) {
+            meta[TEMP_HEALTH_METADATA_ID] = gainedTempHp;
+            meta.tempHpSource = chosenForm.formName || act.name;
+          }
         }
 
-        // Swap map token image if this form has one, else keep original default image
         if (chosenForm.tokenImageData) {
           item.image = { ...chosenForm.tokenImageData };
           if (chosenForm.tokenGridData) {
@@ -326,58 +331,49 @@ export default function ActionsTab() {
           item.scale = { ...baseScale };
         }
 
-        // Enforce single active form across all action cards
-        const nextArr = baseArr.map(entry => {
-          const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
-          if (merged.id === act.id) {
-            const updated = {
-              ...merged,
+        let foundTarget = false;
+        const nextArr = fullList.map(entry => {
+          if (entry.id === act.id) {
+            foundTarget = true;
+            return {
+              ...entry,
               isFormActive: true,
               activeFormId: chosenForm.id || ""
             };
-            item.metadata[`${actionsKey}_${merged.id}`] = updated;
-            return updated;
           }
-          if (merged.isFormActive) {
-            const deactivated = { ...merged, isFormActive: false, activeFormId: "" };
-            item.metadata[`${actionsKey}_${merged.id}`] = deactivated;
-            return deactivated;
+          if (entry.isFormActive) {
+            return { ...entry, isFormActive: false, activeFormId: "" };
           }
-          return merged;
+          return entry;
         });
 
-        if (!nextArr.some(a => a.id === act.id)) {
-          const updatedTarget = {
+        if (!foundTarget) {
+          nextArr.push({
             ...act,
             isFormActive: true,
             activeFormId: chosenForm.id || ""
-          };
-          nextArr.push(updatedTarget);
-          item.metadata[`${actionsKey}_${act.id}`] = updatedTarget;
+          });
         }
-        item.metadata[actionsKey] = nextArr;
+        saveCompactMetadataArray(item.metadata, actionsKey, nextArr);
       } else {
-        // Restore original token image, scale and deactivate active form
         if (meta.formImageBackup) {
           if (meta.formImageBackup.image) item.image = { ...meta.formImageBackup.image };
           if (meta.formImageBackup.grid) item.grid = { ...meta.formImageBackup.grid };
           if (meta.formImageBackup.scale) item.scale = { ...meta.formImageBackup.scale };
           if (meta.formImageBackup.clearTempHpOnExit !== false) {
             meta[TEMP_HEALTH_METADATA_ID] = 0;
+            delete meta.tempHpSource;
           }
           delete meta.formImageBackup;
         }
 
-        const nextArr = baseArr.map(entry => {
-          const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
-          if (merged.id === act.id || merged.isFormActive) {
-            const deactivated = { ...merged, isFormActive: false, activeFormId: "" };
-            item.metadata[`${actionsKey}_${merged.id}`] = deactivated;
-            return deactivated;
+        const nextArr = fullList.map(entry => {
+          if (entry.id === act.id || entry.isFormActive) {
+            return { ...entry, isFormActive: false, activeFormId: "" };
           }
-          return merged;
+          return entry;
         });
-        item.metadata[actionsKey] = nextArr;
+        saveCompactMetadataArray(item.metadata, actionsKey, nextArr);
       }
 
       item.metadata[PLUGIN_METADATA_ID] = meta;
@@ -399,12 +395,11 @@ export default function ActionsTab() {
     setFormPickerAction(act);
   };
 
-  // Toggle visibility of a single action for GM
+  // Toggle visibility of a single action and propagate to sibling tokens in the same sync group
   const handleToggleActionHidden = async (act: CustomAction) => {
     const nextHidden = !act.isHidden;
     const tag = act.tag || "一般";
 
-    // If revealing an action inside a hidden tag, remove tag from legacy hiddenTags so players can see it
     if (!nextHidden && hiddenTags.includes(tag)) {
       await updateTokenData(
         "hiddenTags",
@@ -416,9 +411,32 @@ export default function ActionsTab() {
       ...act,
       isHidden: nextHidden
     });
+
+    if (role === "GM" && syncGroupId && syncToGroup) {
+      const actionsKey = getPluginId("actions");
+      await syncToGroup((peerItem: any) => {
+        const peerMeta = (peerItem.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+        if (!nextHidden && Array.isArray(peerMeta.hiddenTags)) {
+          peerMeta.hiddenTags = peerMeta.hiddenTags.filter((t: string) => t !== tag);
+          peerItem.metadata[PLUGIN_METADATA_ID] = peerMeta;
+        }
+        const peerList = readShardedMetadataArray<CustomAction>(peerItem.metadata, actionsKey);
+        let modified = false;
+        const nextPeerList = peerList.map(entry => {
+          if (entry.id === act.id || entry.name === act.name) {
+            modified = true;
+            return { ...entry, isHidden: nextHidden };
+          }
+          return entry;
+        });
+        if (modified) {
+          saveCompactMetadataArray(peerItem.metadata, actionsKey, nextPeerList);
+        }
+      });
+    }
   };
 
-  // Category eye button controls batch hide/reveal for all actions in that category
+  // Category eye button controls batch hide/reveal using compact storage and syncs to group peers
   const toggleCategoryBatchVisibility = async (e: React.MouseEvent, tag: string) => {
     e.stopPropagation();
     const groupActs = allActionTabActions.filter(a => (a.tag || "一般") === tag);
@@ -426,32 +444,35 @@ export default function ActionsTab() {
 
     const allCurrentlyHidden = groupActs.every(a => Boolean(a.isHidden));
     const nextHiddenState = !allCurrentlyHidden;
-
     const actionsKey = getPluginId("actions");
-    await OBR.scene.items.updateItems([token.item.id], items => {
-      if (items.length === 0) return;
-      const item = items[0];
+    const groupIds = new Set(groupActs.map(a => a.id));
+
+    const applyBatchToItem = (item: any, matchByTagOnly: boolean) => {
       const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
       const currentHiddenTags = Array.isArray(meta.hiddenTags) ? [...meta.hiddenTags] : [];
-      meta.hiddenTags = currentHiddenTags.filter(t => t !== tag);
+      meta.hiddenTags = currentHiddenTags.filter((t: string) => t !== tag);
       item.metadata[PLUGIN_METADATA_ID] = meta;
 
-      const baseArr = Array.isArray(item.metadata[actionsKey])
-        ? [...(item.metadata[actionsKey] as any[])]
-        : [];
-      const groupIds = new Set(groupActs.map(a => a.id));
-
-      const nextArr = baseArr.map(entry => {
-        const merged = (item.metadata[`${actionsKey}_${entry.id}`] as CustomAction) || entry;
-        if (groupIds.has(merged.id)) {
-          const updated = { ...merged, isHidden: nextHiddenState };
-          item.metadata[`${actionsKey}_${merged.id}`] = updated;
-          return updated;
-        }
-        return merged;
+      const fullList = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey);
+      const nextList = fullList.map(entry => {
+        const matches = matchByTagOnly
+          ? (entry.tag || "一般") === tag
+          : groupIds.has(entry.id);
+        return matches ? { ...entry, isHidden: nextHiddenState } : entry;
       });
-      item.metadata[actionsKey] = nextArr;
+      saveCompactMetadataArray(item.metadata, actionsKey, nextList);
+    };
+
+    await OBR.scene.items.updateItems([token.item.id], items => {
+      if (items.length === 0) return;
+      applyBatchToItem(items[0], false);
     });
+
+    if (role === "GM" && syncGroupId && syncToGroup) {
+      await syncToGroup((peerItem: any) => {
+        applyBatchToItem(peerItem, true);
+      });
+    }
   };
 
   const handleRenameTag = (oldTag: string, newTag: string) => {
@@ -835,6 +856,7 @@ export default function ActionsTab() {
                         profBonus={profBonus}
                         tokenAbilities={effectiveStats.effectiveAbilities}
                         role={role}
+                        canCastEmbers={canCastEmbers}
                       />
                     ))}
                   </div>

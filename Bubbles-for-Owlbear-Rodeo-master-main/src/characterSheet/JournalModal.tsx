@@ -252,6 +252,13 @@ export default function JournalModal({
       createdAt: draft.createdAt || Date.now()
     };
 
+    // Guard against OBR's 16KB per-metadata-key limit on extremely long notes
+    const byteSize = new Blob([JSON.stringify(finalCard)]).size;
+    if (byteSize > 14800) {
+      triggerToast("單篇筆記已接近 16KB 上限，請拆分為兩篇儲存");
+      return;
+    }
+
     const exists = allCards.some(c => c.id === finalId);
     const nextCards = exists
       ? allCards.map(c => (c.id === finalId ? finalCard : c))

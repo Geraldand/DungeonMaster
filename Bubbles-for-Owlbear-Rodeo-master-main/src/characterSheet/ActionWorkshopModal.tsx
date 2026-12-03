@@ -28,6 +28,12 @@ import Token, {
 } from "@/metadataHelpers/TokenType";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
+  CampaignSettings,
+  DEFAULT_CAMPAIGN_SETTINGS,
+  parseCampaignSettings
+} from "@/metadataHelpers/settingMetadataHelpers";
+import { getPluginMetadata } from "@/metadataHelpers/metadataHelpers";
+import {
   ACTION_ORDER_METADATA_ID,
   DELETED_DEFAULTS_METADATA_ID
 } from "@/metadataHelpers/itemMetadataIds";
@@ -62,6 +68,7 @@ import {
   ModalPreviewIcon,
   MorphIcon,
   upsertCompactMetadataItem,
+  EmbersSelector,
   removeCompactMetadataItem
 } from "./SheetComponents";
 import {
@@ -192,6 +199,10 @@ export default function ActionWorkshopModal({
   initialMode?: string | null;
 }) {
   const [token, setToken] = useState<Token | null>(null);
+  const [role, setRole] = useState<"GM" | "PLAYER">("PLAYER");
+  const [campaignSettings, setCampaignSettings] = useState<CampaignSettings>(
+    DEFAULT_CAMPAIGN_SETTINGS
+  );
   const [leftPaneMode, setLeftPaneMode] = useState<"manage" | "library">(
     initialMode === "library" ? "library" : "manage"
   );
@@ -267,6 +278,13 @@ export default function ActionWorkshopModal({
 
   useEffect(() => {
     let isMounted = true;
+    OBR.player.getRole().then(r => {
+      if (isMounted) setRole(r);
+    });
+    OBR.room.getMetadata().then(meta => {
+      if (isMounted) setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
+    });
+
     const load = async () => {
       const items = await OBR.scene.items.getItems([tokenId]);
       if (items.length > 0 && isMounted) {
@@ -287,6 +305,9 @@ export default function ActionWorkshopModal({
     };
     load();
 
+    const unsubRoom = OBR.room.onMetadataChange(meta => {
+      if (isMounted) setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
+    });
     const unsub = OBR.scene.items.onChange(items => {
       const found = items.find(i => i.id === tokenId);
       if (found && isMounted) {
@@ -296,6 +317,7 @@ export default function ActionWorkshopModal({
 
     return () => {
       isMounted = false;
+      unsubRoom();
       unsub();
     };
   }, [tokenId, actionId, initialized]);
@@ -307,7 +329,7 @@ export default function ActionWorkshopModal({
       </div>
     );
   }
-
+  const canEditEmbers = role === "GM" || campaignSettings.allowPlayerEmbers;
   const inventory = token.inventory || [];
   const manageableActions = token.actions.filter(
     a => !a.id.startsWith("basic-") && (a.tag || "") !== "基礎"
@@ -1383,6 +1405,11 @@ export default function ActionWorkshopModal({
                     </div>
                   )}
                 </div>
+                {canEditEmbers && (
+                  <div className="pt-2 border-t border-mirage-100 dark:border-mirage-800">
+                    <EmbersSelector form={form} setForm={setForm} />
+                  </div>
+                )}
               </div>
 
               <textarea

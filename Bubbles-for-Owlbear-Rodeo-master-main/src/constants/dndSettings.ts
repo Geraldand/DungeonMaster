@@ -1,4 +1,39 @@
 export const ABILITY_NAMES = { str: "力量", dex: "敏捷", con: "體質", int: "智力", wis: "感知", cha: "魅力" };
+export const ABILITIES_INFO: Record<
+  "str" | "dex" | "con" | "int" | "wis" | "cha",
+  { measures: string; checkDesc: string; saveDesc: string }
+> = {
+  str: {
+    measures: "肉體力量與爆發力",
+    checkDesc: "舉起、推拉、扯斷或強行破壞重物與障礙，以及攀爬、游泳或壓制目標。",
+    saveDesc: "以肉體硬抗直接的物理推撞、震退、束縛或衝擊力。"
+  },
+  dex: {
+    measures: "敏捷度、反射神經與平衡感",
+    checkDesc: "靈活、迅速或無聲地移動，保持身體平衡，以及精細的手部操作。",
+    saveDesc: "在法術爆炸、陷阱噴射或墜物襲來時迅速閃避傷害。"
+  },
+  con: {
+    measures: "健康程度、耐力與生命力",
+    checkDesc: "驅使身體突破極限，例如長時間強行軍、屏息潛水或忍耐極端疲勞。",
+    saveDesc: "抵抗毒素、疾病、死靈侵蝕、極端氣候，以及受傷時維持法術專注。"
+  },
+  int: {
+    measures: "邏輯推理、記憶力與學識",
+    checkDesc: "推導線索、解讀謎題機關，或回憶奧秘、歷史、自然與宗教知識。",
+    saveDesc: "識破幻術的破綻，或抵禦直接侵入思維的心靈衝擊。"
+  },
+  wis: {
+    measures: "敏銳直覺、洞察力與心智韌性",
+    checkDesc: "察覺環境中的隱藏細節與危機、讀懂他人意圖、野外追蹤與傷勢照護。",
+    saveDesc: "抵抗魅惑、恐慌、精神控制或其他動搖意志的心智法術。"
+  },
+  cha: {
+    measures: "自信風采、儀態與人際魅力",
+    checkDesc: "說服、威嚇、欺瞞他人，或透過音樂與表演打動觀眾。",
+    saveDesc: "在放逐、附身或扭曲本質的效應下穩固自我存在與人格。"
+  }
+};
 export const ACTION_TYPE_LABELS: Record<string, string> = { action: "主要動作", bonus_action: "附贈動作", reaction: "反應動作", feature: "特性", free_action: "物品" };
 export const NOTE_TYPE_LABELS: Record<string, string> = { note: "個人筆記" };
 export const ALL_ACTION_TYPES = { ...ACTION_TYPE_LABELS, ...NOTE_TYPE_LABELS };

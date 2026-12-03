@@ -1,5 +1,5 @@
 // File: src/characterSheet/InventoryModal.tsx
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import {
   Cross2Icon,
@@ -25,7 +25,11 @@ import {
   INVENTORY_THEMES,
   ITEM_TYPE_LABELS
 } from "@/constants/dndSettings";
-import { INVENTORY_CATEGORIES, playClickSound } from "./SheetComponents";
+import {
+  INVENTORY_CATEGORIES,
+  playClickSound,
+  saveCompactMetadataArray
+} from "./SheetComponents";
 import {
   CroppedImage,
   ImageCropper,
@@ -44,8 +48,23 @@ import {
   ItemForm,
   playInspectSound
 } from "./InventoryShared";
-
 const CONTAINER_CONFIG_META_ID = getPluginId("container_configs");
+
+// Merge legacy single-key configs with sharded per-container room keys
+function readShardedContainerConfigs(roomMeta: Record<string, any>): Record<string, ContainerConfig> {
+  const legacy = (roomMeta?.[CONTAINER_CONFIG_META_ID] as Record<string, ContainerConfig>) || {};
+  const merged: Record<string, ContainerConfig> = { ...legacy };
+  const prefix = `${CONTAINER_CONFIG_META_ID}_`;
+  for (const key of Object.keys(roomMeta || {})) {
+    if (key.startsWith(prefix)) {
+      const catId = key.slice(prefix.length);
+      if (catId && roomMeta[key]) {
+        merged[catId] = roomMeta[key] as ContainerConfig;
+      }
+    }
+  }
+  return merged;
+}
 
 export default function InventoryModal({ tokenId }: { tokenId: string }) {
   const [token, setToken] = useState<Token | null>(null);
@@ -55,15 +74,12 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Room-wide GM container banners & settings
   const [containerConfigs, setContainerConfigs] = useState<Record<string, ContainerConfig>>({});
   const [gmBannerModalOpen, setGmBannerModalOpen] = useState<boolean>(false);
   const [draftConfig, setDraftConfig] = useState<ContainerConfig>({});
 
-  // Player theme selector state
   const [themePickerOpen, setThemePickerOpen] = useState<boolean>(false);
 
-  // Modals for inspecting, adding, or editing items
   const [inspectingItem, setInspectingItem] = useState<{ item: InventoryItem; label: string } | null>(null);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [addingInCategory, setAddingInCategory] = useState<string | null>(null);
@@ -89,7 +105,7 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
       ]);
       if (!isMounted) return;
       setIsGM(role === "GM");
-      setContainerConfigs((roomMeta[CONTAINER_CONFIG_META_ID] as Record<string, ContainerConfig>) || {});
+      setContainerConfigs(readShardedContainerConfigs(roomMeta));
 
       if (items.length > 0) {
         setToken(parseItems(items)[0]);
@@ -99,8 +115,8 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
     load();
 
     const unsubRoom = OBR.room.onMetadataChange(meta => {
-      if (meta[CONTAINER_CONFIG_META_ID] && isMounted) {
-        setContainerConfigs(meta[CONTAINER_CONFIG_META_ID] as Record<string, ContainerConfig>);
+      if (isMounted) {
+        setContainerConfigs(readShardedContainerConfigs(meta));
       }
     });
 
@@ -139,21 +155,12 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
     const invKey = getPluginId("inventory");
     await OBR.scene.items.updateItems([tokenId], items => {
       if (items.length === 0) return;
-      const item = items[0];
-      item.metadata[invKey] = nextList;
-      // Clean up flat keys that were deleted and sync updated items
-      const nextIds = new Set(nextList.map(i => i.id));
-      for (const k of Object.keys(item.metadata)) {
-        if (k.startsWith(`${invKey}_`)) {
-          const idPart = k.slice(invKey.length + 1);
-          if (!nextIds.has(idPart)) {
-            delete item.metadata[k];
-          }
-        }
+      saveCompactMetadataArray(items[0].metadata, invKey, nextList);
+      const legacy = (items[0].metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+      if (legacy.inventory) {
+        delete legacy.inventory;
+        items[0].metadata[PLUGIN_METADATA_ID] = legacy;
       }
-      nextList.forEach(entry => {
-        item.metadata[`${invKey}_${entry.id}`] = entry;
-      });
     });
   };
 
@@ -170,12 +177,13 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
   const handleSaveGMContainerConfig = async () => {
     if (!isGM) return;
     playClickSound();
+    const shardedKey = `${CONTAINER_CONFIG_META_ID}_${activeContainerId}`;
     const nextConfigs = {
       ...containerConfigs,
       [activeContainerId]: draftConfig
     };
     setContainerConfigs(nextConfigs);
-    await OBR.room.setMetadata({ [CONTAINER_CONFIG_META_ID]: nextConfigs });
+    await OBR.room.setMetadata({ [shardedKey]: draftConfig });
     setGmBannerModalOpen(false);
     showNotice("已更新容器橫幅與空間設定");
   };

@@ -127,7 +127,6 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
     token.spellcastingAbility !== "none"
       ? getAbilityModifier(effectiveAbilities[token.spellcastingAbility] || 10)
       : 0;
-
   const prepLimitCfg: SpellPrepLimitConfig = rawMeta.spellPrepLimit || {
     mode: "custom",
     customMax: 0,
@@ -148,25 +147,32 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
       ? rawMeta.spellLoadouts
       : DEFAULT_LOADOUTS;
 
+  const preparedCantrips = unifiedSpells
+    .filter(s => s.level === 0 && (s.preparedState || "prepared") === "prepared")
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   const preparedLeveledSpells = unifiedSpells
     .filter(s => s.level > 0 && (s.preparedState || "prepared") === "prepared")
     .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
 
-  const preparedLevels = Array.from(new Set(preparedLeveledSpells.map(s => s.level))).sort(
+  const preparedAllSpells = [...preparedCantrips, ...preparedLeveledSpells];
+  const preparedLevels = Array.from(new Set(preparedAllSpells.map(s => s.level))).sort(
     (a, b) => a - b
   );
 
-  const alwaysAndCantripSpells = unifiedSpells
-    .filter(s => s.level === 0 || s.preparedState === "always")
+  const alwaysSpells = unifiedSpells
+    .filter(s => s.preparedState === "always")
     .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
 
   const unpreparedSpells = unifiedSpells
-    .filter(s => s.level > 0 && (s.preparedState || "prepared") === "unprepared")
+    .filter(s => (s.preparedState || "prepared") === "unprepared")
     .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
 
   const preparedCount = preparedLeveledSpells.length;
-  const cantripCount = unifiedSpells.filter(s => s.level === 0).length;
+  const preparedCantripCount = preparedCantrips.length;
+  const maxCantrips = Number(prepLimitCfg.cantripMax) || 0;
   const isAtLimit = maxPrepared > 0 && preparedCount >= maxPrepared;
+  const isCantripAtLimit = maxCantrips > 0 && preparedCantripCount >= maxCantrips;
   const progressPct = maxPrepared > 0 ? Math.min(100, (preparedCount / maxPrepared) * 100) : 0;
 
   // Include all levels present across the spellbook so per-level export and clear work on any level
@@ -191,8 +197,8 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
   const activePreviewSpell =
     unifiedSpells.find(s => s.id === previewSpellId) ||
     filteredUnprepared[0] ||
-    preparedLeveledSpells[0] ||
-    alwaysAndCantripSpells[0] ||
+    preparedAllSpells[0] ||
+    alwaysSpells[0] ||
     null;
 
   const scopeLabel =
@@ -217,24 +223,26 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
     });
   };
 
-  // Update a single spell prepared state with strict cap blocking
+  // Update prepared state for both cantrips and leveled spells with quota checks
   const handleSetSpellState = async (
     sp: CustomSpell,
     nextState: "unprepared" | "prepared" | "always"
   ) => {
-    if (sp.level === 0) return;
     const curState = sp.preparedState || "prepared";
     if (curState === nextState) return;
 
-    if (
-      nextState === "prepared" &&
-      curState !== "prepared" &&
-      maxPrepared > 0 &&
-      preparedCount >= maxPrepared
-    ) {
-      playFailToCastSound();
-      triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}`, true);
-      return;
+    if (nextState === "prepared" && curState !== "prepared") {
+      if (sp.level === 0) {
+        if (maxCantrips > 0 && preparedCantripCount >= maxCantrips) {
+          playFailToCastSound();
+          triggerToast(`戲法配備額度已滿 ${preparedCantripCount}/${maxCantrips}`, true);
+          return;
+        }
+      } else if (maxPrepared > 0 && preparedCount >= maxPrepared) {
+        playFailToCastSound();
+        triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}`, true);
+        return;
+      }
     }
 
     if (nextState === "unprepared") playRemoveSound();
@@ -308,7 +316,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
               level: resolvedLvl,
               description: raw.description || "",
               ...raw,
-              preparedState: resolvedLvl === 0 ? "always" : "unprepared"
+              preparedState: "unprepared"
             };
             entry.id = newId;
             entry.level = resolvedLvl;
@@ -367,7 +375,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
 
   const handleSaveLoadout = async (slotIndex: number) => {
     playClickSound();
-    const currentIds = preparedLeveledSpells.map(s => s.id);
+    const currentIds = preparedAllSpells.map(s => s.id);
     const nextLoadouts = loadouts.map((ld, idx) =>
       idx === slotIndex ? { ...ld, spellIds: currentIds } : ld
     );
@@ -382,21 +390,31 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
   };
 
   const handleApplyLoadout = async (ld: SpellLoadout) => {
-    const validIds = ld.spellIds.filter(id =>
-      unifiedSpells.some(s => s.id === id && s.level > 0 && s.preparedState !== "always")
-    );
-    if (validIds.length === 0) {
+    const validSpells = ld.spellIds
+      .map(id => unifiedSpells.find(s => s.id === id && s.preparedState !== "always"))
+      .filter((s): s is CustomSpell => Boolean(s));
+
+    if (validSpells.length === 0) {
       triggerToast(`${ld.name} 尚無內容`);
       return;
     }
-    if (maxPrepared > 0 && validIds.length > maxPrepared) {
+
+    const leveledCount = validSpells.filter(s => s.level > 0).length;
+    const cantripLoadoutCount = validSpells.filter(s => s.level === 0).length;
+
+    if (maxPrepared > 0 && leveledCount > maxPrepared) {
       playFailToCastSound();
       triggerToast(`超出記憶上限 ${maxPrepared}`, true);
       return;
     }
+    if (maxCantrips > 0 && cantripLoadoutCount > maxCantrips) {
+      playFailToCastSound();
+      triggerToast(`超出戲法上限 ${maxCantrips}`, true);
+      return;
+    }
 
     playRememberSound();
-    const idSet = new Set(validIds);
+    const idSet = new Set(validSpells.map(s => s.id));
     const spellsKey = getPluginId("spells");
 
     await OBR.scene.items.updateItems([tokenId], items => {
@@ -409,7 +427,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
       }
 
       const nextArr = unifiedSpells.map(sp => {
-        if (sp.level === 0 || sp.preparedState === "always") {
+        if (sp.preparedState === "always") {
           return sp;
         }
         return {
@@ -532,9 +550,16 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
             )}
           </div>
 
-          {prepLimitCfg.cantripMax > 0 && (
-            <span className="px-2.5 py-1 rounded-full bg-sky-500/15 text-sky-400 text-[11px] font-black font-mono shrink-0">
-              戲法 {cantripCount}/{prepLimitCfg.cantripMax}
+          {maxCantrips > 0 && (
+            <span
+              className={cn(
+                "px-2.5 py-1 rounded-full text-[11px] font-black font-mono shrink-0 border",
+                isCantripAtLimit
+                  ? "bg-amber-500/15 text-amber-400 border-amber-400/45"
+                  : "bg-sky-500/15 text-sky-400 border-transparent"
+              )}
+            >
+              戲法 {preparedCantripCount}/{maxCantrips}
             </span>
           )}
         </div>
@@ -703,6 +728,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
               filteredUnprepared.map(sp => {
                 const isSelected = activePreviewSpell?.id === sp.id;
                 const isDraggingThis = draggingId === sp.id;
+                const spAtLimit = sp.level === 0 ? isCantripAtLimit : isAtLimit;
                 return (
                   <div
                     key={sp.id}
@@ -728,8 +754,15 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
                     )}
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-[10px] font-black font-mono w-6 text-center py-0.5 rounded-full bg-mirage-100 dark:bg-mirage-800 text-mirage-500 shrink-0">
-                        {sp.level}
+                      <span
+                        className={cn(
+                          "text-[10px] font-black font-mono w-6 text-center py-0.5 rounded-full shrink-0",
+                          sp.level === 0
+                            ? "bg-sky-500/20 text-sky-400"
+                            : "bg-mirage-100 dark:bg-mirage-800 text-mirage-500"
+                        )}
+                      >
+                        {sp.level === 0 ? "戲" : sp.level}
                       </span>
                       <span className="text-xs font-black truncate">{sp.name}</span>
                       {sp.isRitual && <SparklesStarIcon className="size-3 text-cyan-400 shrink-0" />}
@@ -749,7 +782,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
                         aria-label="加入記憶"
                         className={cn(
                           "w-6 h-6 rounded-full flex items-center justify-center transition-colors outline-none",
-                          isAtLimit
+                          spAtLimit
                             ? "bg-mirage-200 dark:bg-mirage-800 text-mirage-400"
                             : "bg-[#bb99ff]/20 hover:bg-[#bb99ff] text-[#bb99ff] hover:text-slate-950"
                         )}
@@ -800,7 +833,7 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
           </div>
         </div>
 
-        {/* CENTER COLUMN (4 Cols): Prepared spells grouped by spell level */}
+        {/* CENTER COLUMN (4 Cols): Prepared cantrips and leveled spells grouped by level */}
         <div
           onDragOver={e => {
             e.preventDefault();
@@ -827,24 +860,31 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
               </span>
             </div>
 
-            {preparedLeveledSpells.length === 0 ? (
+            {preparedAllSpells.length === 0 ? (
               <div className="py-8 rounded-2xl border border-dashed border-mirage-300 dark:border-mirage-800 flex items-center justify-center text-xs font-bold text-mirage-400">
-                點擊左側加號或拖曳法術至此
+                點擊左側加號或拖曳法術或戲法至此
               </div>
             ) : (
               preparedLevels.map(lvl => {
-                const lvlGroup = preparedLeveledSpells.filter(s => s.level === lvl);
+                const lvlGroup = preparedAllSpells.filter(s => s.level === lvl);
                 return (
                   <div key={`prep-lvl-${lvl}`} className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between px-1.5">
                       <div className="flex items-center gap-1.5">
-                        <span className={cn("w-1 h-3.5 rounded-full", visualTheme.bar)} />
+                        <span
+                          className={cn(
+                            "w-1 h-3.5 rounded-full",
+                            lvl === 0 ? "bg-sky-400" : visualTheme.bar
+                          )}
+                        />
                         <span className="text-[11px] font-black text-mirage-500 dark:text-mirage-300">
-                          {lvl} 環
+                          {lvl === 0 ? "戲法" : `${lvl} 環`}
                         </span>
                       </div>
                       <span className="text-[10px] font-mono font-bold text-mirage-400">
-                        {lvlGroup.length}
+                        {lvl === 0 && maxCantrips > 0
+                          ? `${lvlGroup.length}/${maxCantrips}`
+                          : lvlGroup.length}
                       </span>
                     </div>
 
@@ -876,8 +916,15 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
                           )}
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <span className={cn("text-[10px] font-black font-mono w-6 text-center py-0.5 rounded-full text-white shrink-0", visualTheme.orb)}>
-                              {sp.level}
+                            <span
+                              className={cn(
+                                "text-[10px] font-black font-mono w-6 text-center py-0.5 rounded-full shrink-0",
+                                sp.level === 0
+                                  ? "bg-sky-500 text-white"
+                                  : cn("text-white", visualTheme.orb)
+                              )}
+                            >
+                              {sp.level === 0 ? "戲" : sp.level}
                             </span>
                             <span className="text-xs font-black truncate">{sp.name}</span>
                             {sp.isConcentration && (
@@ -918,19 +965,19 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
             )}
           </div>
 
-          {alwaysAndCantripSpells.length > 0 && (
+          {alwaysSpells.length > 0 && (
             <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-1.5 text-xs font-black text-amber-400">
                   <SparklesStarIcon className="size-3.5" />
-                  <span>常駐與戲法</span>
+                  <span>常駐記憶</span>
                 </div>
                 <span className="text-[11px] font-mono font-black text-mirage-400">
-                  {alwaysAndCantripSpells.length}
+                  {alwaysSpells.length}
                 </span>
               </div>
 
-              {alwaysAndCantripSpells.map(sp => {
+              {alwaysSpells.map(sp => {
                 const isSelected = activePreviewSpell?.id === sp.id;
                 return (
                   <div
@@ -951,19 +998,17 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
                       <span className="text-xs font-bold truncate">{sp.name}</span>
                     </div>
 
-                    {sp.level > 0 && (
-                      <button
-                        type="button"
-                        onClick={e => {
-                          e.stopPropagation();
-                          handleSetSpellState(sp, "unprepared");
-                        }}
-                        aria-label="取消常駐"
-                        className="w-6 h-6 rounded-full text-amber-400 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
-                      >
-                        <SparklesStarIcon className="size-3 fill-current" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        handleSetSpellState(sp, "unprepared");
+                      }}
+                      aria-label="取消常駐"
+                      className="w-6 h-6 rounded-full text-amber-400 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
+                    >
+                      <SparklesStarIcon className="size-3 fill-current" />
+                    </button>
                   </div>
                 );
               })}

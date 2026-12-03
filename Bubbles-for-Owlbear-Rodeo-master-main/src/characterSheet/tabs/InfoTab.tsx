@@ -489,7 +489,7 @@ const VisualTrackerCard = React.memo(function VisualTrackerCard({
 });
 
 export default function InfoTab() {
-  const { token, isReadOnly, profBonus, viewMode: globalViewMode } = useTokenState();
+  const { token, isReadOnly, profBonus, viewMode: globalViewMode, campaignSettings } = useTokenState();
   const { updateTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
 
   const [subTab, setSubTab] = useState<"resources" | "notes" | "survival">("resources");
@@ -519,6 +519,7 @@ export default function InfoTab() {
   const [hasRolledHp, setHasRolledHp] = useState<boolean>(false);
   const [confirmRest, setConfirmRest] = useState<"short" | "long" | null>(null);
   const [restNotice, setRestNotice] = useState<string | null>(null);
+  const [showPostRestSpellbook, setShowPostRestSpellbook] = useState<boolean>(false);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -671,115 +672,133 @@ export default function InfoTab() {
     const spellsKey = getPluginId("spells");
     const slotsKey = getPluginId("spellSlots");
 
-    await OBR.scene.items.updateItems([token.item.id], items => {
-      if (items.length === 0) return;
-      const item = items[0] as any;
-      const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+    try {
+      await OBR.scene.items.updateItems([token.item.id], items => {
+        if (items.length === 0) return;
+        const item = items[0] as any;
+        const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
 
-      if (restKind === "long") {
-        if (token.maxHealth > 0) meta[HEALTH_METADATA_ID] = token.maxHealth;
-        meta[TEMP_HEALTH_METADATA_ID] = 0;
-        meta.deathSaves = { successes: 0, failures: 0 };
-        meta.currentHitDice = currentLevel;
-        if (Number(meta.exhaustion) > 0) {
-          meta.exhaustion = Math.max(0, Number(meta.exhaustion) - 1);
-        }
-
-        if (meta.formImageBackup) {
-          if (meta.formImageBackup.image) item.image = { ...meta.formImageBackup.image };
-          if (meta.formImageBackup.grid) item.grid = { ...meta.formImageBackup.grid };
-          if (meta.formImageBackup.scale) item.scale = { ...meta.formImageBackup.scale };
-          delete meta.formImageBackup;
-        }
-      }
-
-      if (meta.pactMagic && meta.pactMagic.enabled) {
-        meta.pactMagic = {
-          ...meta.pactMagic,
-          current: Number(meta.pactMagic.max) || 0
-        };
-      }
-      item.metadata[PLUGIN_METADATA_ID] = meta;
-
-      const fullActions = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey).map(act => {
-        const updated = { ...act };
-        if (updated.hasRestTracker) {
-          const shouldReset =
-            restKind === "long" || (restKind === "short" && (updated.restType || "short") === "short");
-          if (shouldReset) {
-            const maxUses =
-              updated.restMaxMode === "pb" ? pb : Math.max(1, Number(updated.restMax) || 1);
-            updated.isRestUsed = false;
-            updated.restCurrent = maxUses;
-          }
-        }
-        if (restKind === "long" && updated.isFormActive) {
-          updated.isFormActive = false;
-          updated.activeFormId = "";
-        }
-        return updated;
-      });
-      saveCompactMetadataArray(item.metadata, actionsKey, fullActions);
-
-      const fullTrackers = readShardedMetadataArray<Tracker>(item.metadata, trackersKey).map(tr => {
-        if (tr.linkedItemId) return tr;
-        const maxVal = resolveTrackerMax(tr, pb, token.abilities);
-        if (restKind === "long" && (tr.restType === "short" || tr.restType === "long")) {
-          return { ...tr, current: maxVal };
-        }
-        if (restKind === "short") {
-          const mode = tr.shortRestRecovery || (tr.restType === "short" ? "full" : "none");
-          if (mode === "full") return { ...tr, current: maxVal };
-          if (mode === "half") {
-            return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + Math.max(1, Math.floor(maxVal / 2))) };
-          }
-          if (mode === "one") {
-            return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + 1) };
-          }
-        }
-        return tr;
-      });
-      saveCompactMetadataArray(item.metadata, trackersKey, fullTrackers);
-
-      if (restKind === "long") {
-        const currentSlotsObj = {
-          ...((item.metadata[slotsKey] as Record<string, any>) || token.spellSlots || {})
-        };
-        for (let lvl = 1; lvl <= 9; lvl++) {
-          const entry = (item.metadata[`${slotsKey}_${lvl}`] as any) || currentSlotsObj[lvl];
-          if (entry && entry.max > 0) {
-            const restored = { ...entry, current: entry.max };
-            item.metadata[`${slotsKey}_${lvl}`] = restored;
-            currentSlotsObj[lvl] = restored;
-          }
-        }
-        item.metadata[slotsKey] = currentSlotsObj;
-      }
-
-      const fullSpells = readShardedMetadataArray<CustomSpell>(item.metadata, spellsKey).map(sp => {
-        const updated = { ...sp };
-        if ((Number(updated.freeCastMax) || 0) > 0) {
-          const shouldResetFree =
-            restKind === "long" ||
-            (restKind === "short" && (updated.freeCastRest || "long") === "short");
-          if (shouldResetFree) {
-            updated.freeCastCurrent = Number(updated.freeCastMax) || 0;
-          }
-        }
         if (restKind === "long") {
-          updated.isConcentrating = false;
-          updated.isBuffActive = false;
-          delete updated.activeCastLevel;
+          if (token.maxHealth > 0) meta[HEALTH_METADATA_ID] = token.maxHealth;
+          meta[TEMP_HEALTH_METADATA_ID] = 0;
+          meta.deathSaves = { successes: 0, failures: 0 };
+          meta.currentHitDice = currentLevel;
+          if (Number(meta.exhaustion) > 0) {
+            meta.exhaustion = Math.max(0, Number(meta.exhaustion) - 1);
+          }
+
+          if (meta.formImageBackup) {
+            if (meta.formImageBackup.image) item.image = { ...meta.formImageBackup.image };
+            if (meta.formImageBackup.grid) item.grid = { ...meta.formImageBackup.grid };
+            if (meta.formImageBackup.scale) item.scale = { ...meta.formImageBackup.scale };
+            delete meta.formImageBackup;
+          }
         }
-        return updated;
+
+        if (meta.pactMagic && meta.pactMagic.enabled) {
+          meta.pactMagic = {
+            ...meta.pactMagic,
+            current: Number(meta.pactMagic.max) || 0
+          };
+        }
+        item.metadata[PLUGIN_METADATA_ID] = meta;
+
+        const fullActions = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey).map(act => {
+          const updated = { ...act };
+          if (updated.hasRestTracker) {
+            const shouldReset =
+              restKind === "long" || (restKind === "short" && (updated.restType || "short") === "short");
+            if (shouldReset) {
+              const maxUses =
+                updated.restMaxMode === "pb" ? pb : Math.max(1, Number(updated.restMax) || 1);
+              updated.isRestUsed = false;
+              updated.restCurrent = maxUses;
+            }
+          }
+          if (restKind === "long" && updated.isFormActive) {
+            updated.isFormActive = false;
+            updated.activeFormId = "";
+          }
+          return updated;
+        });
+        saveCompactMetadataArray(item.metadata, actionsKey, fullActions);
+
+        const fullTrackers = readShardedMetadataArray<Tracker>(item.metadata, trackersKey).map(tr => {
+          if (tr.linkedItemId) return tr;
+          const maxVal = resolveTrackerMax(tr, pb, token.abilities);
+          if (restKind === "long" && (tr.restType === "short" || tr.restType === "long")) {
+            return { ...tr, current: maxVal };
+          }
+          if (restKind === "short") {
+            const mode = tr.shortRestRecovery || (tr.restType === "short" ? "full" : "none");
+            if (mode === "full") return { ...tr, current: maxVal };
+            if (mode === "half") {
+              return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + Math.max(1, Math.floor(maxVal / 2))) };
+            }
+            if (mode === "one") {
+              return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + 1) };
+            }
+          }
+          return tr;
+        });
+        saveCompactMetadataArray(item.metadata, trackersKey, fullTrackers);
+
+        if (restKind === "long") {
+          const currentSlotsObj = {
+            ...((item.metadata[slotsKey] as Record<string, any>) || token.spellSlots || {})
+          };
+          for (let lvl = 1; lvl <= 9; lvl++) {
+            const entry = (item.metadata[`${slotsKey}_${lvl}`] as any) || currentSlotsObj[lvl];
+            if (entry && entry.max > 0) {
+              const restored = { ...entry, current: entry.max };
+              item.metadata[`${slotsKey}_${lvl}`] = restored;
+              currentSlotsObj[lvl] = restored;
+            }
+          }
+          item.metadata[slotsKey] = currentSlotsObj;
+        }
+
+        const fullSpells = readShardedMetadataArray<CustomSpell>(item.metadata, spellsKey).map(sp => {
+          const updated = { ...sp };
+          if ((Number(updated.freeCastMax) || 0) > 0) {
+            const shouldResetFree =
+              restKind === "long" ||
+              (restKind === "short" && (updated.freeCastRest || "long") === "short");
+            if (shouldResetFree) {
+              updated.freeCastCurrent = Number(updated.freeCastMax) || 0;
+            }
+          }
+          if (restKind === "long") {
+            updated.isConcentrating = false;
+            updated.isBuffActive = false;
+            delete updated.activeCastLevel;
+          }
+          return updated;
+        });
+        saveCompactMetadataArray(item.metadata, spellsKey, fullSpells);
       });
-      saveCompactMetadataArray(item.metadata, spellsKey, fullSpells);
-    });
+    } catch (err) {
+      console.error("Rest update failed:", err);
+      showToast("休息資料更新發生異常，請稍後重試");
+      return;
+    }
 
     showToast(restKind === "long" ? "長休完成，資源已恢復" : "短休完成，短休資源已恢復");
 
-    if (restKind === "long" && token.spellcastingAbility !== "none") {
-      openSpellbookModal(token.item.id);
+    const effectiveSpellStat =
+      token.spellcastingAbility && token.spellcastingAbility !== "none"
+        ? token.spellcastingAbility
+        : (rawMetadata.spellcastingAbility as string) || "none";
+    const isSpellcaster = effectiveSpellStat !== "none";
+
+    if (restKind === "long" && isSpellcaster && campaignSettings.autoSpellbookRest) {
+      setShowPostRestSpellbook(true);
+      window.setTimeout(() => setShowPostRestSpellbook(false), 10000);
+      window.setTimeout(() => {
+        openSpellbookModal(token.item.id).catch((err) => {
+          console.warn("Auto open spellbook failed:", err);
+        });
+      }, 180);
     }
   };
 
@@ -993,6 +1012,19 @@ export default function InfoTab() {
           <div className="text-center text-[11px] font-black text-[#bb99ff] animate-in fade-in">
             {restNotice}
           </div>
+        )}
+
+        {showPostRestSpellbook && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowPostRestSpellbook(false);
+              openSpellbookModal(token.item.id).catch(() => {});
+            }}
+            className="mx-auto px-3 py-1 rounded-full bg-[#bb99ff]/20 hover:bg-[#bb99ff]/35 border border-[#bb99ff]/45 text-[11px] font-black text-[#bb99ff] transition-colors outline-none animate-in fade-in"
+          >
+            開啟法術書調整今日記憶
+          </button>
         )}
       </div>
 
@@ -1582,76 +1614,96 @@ export default function InfoTab() {
             </div>
           </div>
 
-          {/* XP Progress */}
-          <div className="flex flex-col gap-2 bg-white dark:bg-mirage-900/60 border border-mirage-200/80 dark:border-mirage-800 p-3 rounded-2xl shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-black text-mirage-400">XP</span>
-                <HeaderNumericInput
-                  isReadOnly={isReadOnly}
-                  value={currentXp}
-                  onSave={(val: number) => updateTokenData("xp", val)}
-                  className="w-16 h-6 text-xs text-center font-black bg-mirage-50 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-primary"
-                />
-                {!isMaxLevel && (
-                  <span className="text-[11px] font-mono font-bold text-mirage-400">/ {nextLevelXp}</span>
-                )}
+          {/* Progression Card: Milestone or XP */}
+          {campaignSettings.levelingMode === "milestone" ? (
+            <div className="flex items-center justify-between gap-2 bg-white dark:bg-mirage-900/60 border border-mirage-200/80 dark:border-mirage-800 p-3 rounded-2xl shadow-sm">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-black text-[#bb99ff]">里程碑升級制</span>
+                <span className="text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
+                  目前 Lv {currentLevel}・隊伍目標 Lv {campaignSettings.partyLevel}
+                </span>
               </div>
-
-              {canLevelUp && !isReadOnly ? (
-                !hasRolledHp ? (
-                  <Button
-                    onClick={() => {
-                      playClickSound();
-                      rollDice(`1${hitDiceType}`, getAbilityModifier(token.abilities.con), "升級生命值");
-                      setHasRolledHp(true);
-                    }}
-                    className="h-6 px-2.5 rounded-full font-black text-[11px] bg-emerald-500 hover:bg-emerald-400 text-emerald-950 border-none"
-                  >
-                    <TokensIcon className="size-3 mr-1" /> 擲升級生命
-                  </Button>
-                ) : (
-                  <Button
-                    onClick={() => {
-                      playLevelUpSound();
-                      updateTokenData(LEVEL_METADATA_ID, currentLevel + 1);
-                      setHasRolledHp(false);
-                      showToast(`已升至 Lv ${currentLevel + 1}`);
-                    }}
-                    className="h-6 px-2.5 rounded-full font-black text-[11px] bg-amber-400 hover:bg-amber-300 text-amber-950 animate-pulse border-none"
-                  >
-                    <DoubleArrowUpIcon className="size-3 mr-1" /> 確認升級
-                  </Button>
-                )
+              {currentLevel < campaignSettings.partyLevel ? (
+                <span className="px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-400 border border-amber-400/40 text-[11px] font-black">
+                  請點擊名稱旁升級按鈕
+                </span>
               ) : (
-                <span className="text-[10px] font-mono font-bold text-mirage-400">
-                  {isMaxLevel ? "MAX" : `-${nextLevelXp - currentXp}`}
+                <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-black">
+                  已達目前進度
                 </span>
               )}
             </div>
+          ) : (
+            <div className="flex flex-col gap-2 bg-white dark:bg-mirage-900/60 border border-mirage-200/80 dark:border-mirage-800 p-3 rounded-2xl shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-black text-mirage-400">XP</span>
+                  <HeaderNumericInput
+                    isReadOnly={isReadOnly}
+                    value={currentXp}
+                    onSave={(val: number) => updateTokenData("xp", val)}
+                    className="w-16 h-6 text-xs text-center font-black bg-mirage-50 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-primary"
+                  />
+                  {!isMaxLevel && (
+                    <span className="text-[11px] font-mono font-bold text-mirage-400">/ {nextLevelXp}</span>
+                  )}
+                </div>
 
-            <div className="w-full h-1.5 bg-mirage-100 dark:bg-mirage-950 rounded-full overflow-hidden">
-              <div
-                className={cn("h-full transition-all duration-500", canLevelUp ? "bg-amber-400" : "bg-[#bb99ff]")}
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-
-            {canLevelUp && !isReadOnly && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-black">
-                {nextProfBonus > profBonus && (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">
-                    熟練加值 +{profBonus} → +{nextProfBonus}
-                  </span>
-                )}
-                {token.spellcastingAbility !== "none" && (
-                  <span className="px-2 py-0.5 rounded-full bg-[#bb99ff]/20 text-[#bb99ff]">
-                    升級後可調整法術位與記憶額度
+                {canLevelUp && !isReadOnly ? (
+                  !hasRolledHp ? (
+                    <Button
+                      onClick={() => {
+                        playClickSound();
+                        rollDice(`1${hitDiceType}`, getAbilityModifier(token.abilities.con), "升級生命值");
+                        setHasRolledHp(true);
+                      }}
+                      className="h-6 px-2.5 rounded-full font-black text-[11px] bg-emerald-500 hover:bg-emerald-400 text-emerald-950 border-none"
+                    >
+                      <TokensIcon className="size-3 mr-1" /> 擲升級生命
+                    </Button>
+                  ) : (
+                    <Button
+                      onClick={() => {
+                        playLevelUpSound();
+                        updateTokenData(LEVEL_METADATA_ID, currentLevel + 1);
+                        setHasRolledHp(false);
+                        showToast(`已升至 Lv ${currentLevel + 1}`);
+                      }}
+                      className="h-6 px-2.5 rounded-full font-black text-[11px] bg-amber-400 hover:bg-amber-300 text-amber-950 animate-pulse border-none"
+                    >
+                      <DoubleArrowUpIcon className="size-3 mr-1" /> 確認升級
+                    </Button>
+                  )
+                ) : (
+                  <span className="text-[10px] font-mono font-bold text-mirage-400">
+                    {isMaxLevel ? "MAX" : `-${nextLevelXp - currentXp}`}
                   </span>
                 )}
               </div>
-            )}
-          </div>
+
+              <div className="w-full h-1.5 bg-mirage-100 dark:bg-mirage-950 rounded-full overflow-hidden">
+                <div
+                  className={cn("h-full transition-all duration-500", canLevelUp ? "bg-amber-400" : "bg-[#bb99ff]")}
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+
+              {canLevelUp && !isReadOnly && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-black">
+                  {nextProfBonus > profBonus && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">
+                      熟練加值 +{profBonus} → +{nextProfBonus}
+                    </span>
+                  )}
+                  {token.spellcastingAbility !== "none" && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#bb99ff]/20 text-[#bb99ff]">
+                      升級後可調整法術位與記憶額度
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Roleplay Assistant */}
           <div className="flex flex-col gap-2.5 bg-white dark:bg-mirage-900/60 border border-mirage-200/80 dark:border-mirage-800 p-3 rounded-3xl shadow-sm">

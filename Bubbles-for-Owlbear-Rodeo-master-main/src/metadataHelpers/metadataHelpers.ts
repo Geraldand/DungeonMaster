@@ -46,8 +46,14 @@ export function readNumberFromObject(
   fallback: number = 0,
 ): number {
   const value = safeObjectRead(object, key);
-  if (typeof value !== "number" || Number.isNaN(value)) return fallback;
-  return value;
+  if (typeof value === "number" && !Number.isNaN(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return fallback;
 }
 
 export function readStringFromObject(

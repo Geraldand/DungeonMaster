@@ -107,6 +107,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
   frameStyle,
   slotStatus,
   exhaustionPenalty = 0,
+  canCastEmbers = false,
   onEdit,
   onDelete,
   onTogglePrepared,
@@ -164,11 +165,54 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
   const damageLabel = `${scaledDice}${dmgFlat !== 0 ? formatModifier(dmgFlat) : ""}`;
   const saveDc = 8 + profBonus + statMod;
 
+  const spellHitBreakdown: Array<{ label: string; detail: string }> = [];
+  if (effectiveStatKey !== "none") {
+    spellHitBreakdown.push({
+      label: `${ABILITY_NAMES[effectiveStatKey as keyof typeof ABILITY_NAMES] || effectiveStatKey}調整值`,
+      detail: formatModifier(statMod)
+    });
+  }
+  if (spell.isProficient !== false) {
+    spellHitBreakdown.push({ label: "熟練加值", detail: formatModifier(profBonus) });
+  }
+  if (isBothOrHit && Number(spell.flatBonus || 0) !== 0) {
+    spellHitBreakdown.push({
+      label: "法器或額外加值",
+      detail: formatModifier(Number(spell.flatBonus))
+    });
+  }
+  if (exhaustionPenalty > 0) {
+    spellHitBreakdown.push({ label: "力竭懲罰", detail: `-${exhaustionPenalty}` });
+  }
+
+  const spellDmgBreakdown: Array<{ label: string; detail: string }> = [];
+  if (spell.damageDice) {
+    spellDmgBreakdown.push({ label: "基礎骰數", detail: spell.damageDice });
+  }
+  if (scaledDice && scaledDice !== (spell.damageDice || "").trim().toLowerCase()) {
+    spellDmgBreakdown.push({
+      label: spell.level === 0 ? `戲法成長 Lv ${token.level || 1}` : `升環至 ${displayCastLvl} 環`,
+      detail: scaledDice
+    });
+  }
+  if (effectiveStatKey !== "none" && spell.addModToDamage) {
+    spellDmgBreakdown.push({
+      label: `${ABILITY_NAMES[effectiveStatKey as keyof typeof ABILITY_NAMES] || effectiveStatKey}調整值`,
+      detail: formatModifier(statMod)
+    });
+  }
+  if (isBothOrDmg && Number(spell.flatBonus || 0) !== 0) {
+    spellDmgBreakdown.push({
+      label: "法器或額外加值",
+      detail: formatModifier(Number(spell.flatBonus))
+    });
+  }
+
   const isCantrip = spell.level === 0;
-  const prepState = isCantrip ? "always" : spell.preparedState || "prepared";
-  const isUnprepared = !isCantrip && prepState === "unprepared";
-  const isAlways = !isCantrip && prepState === "always";
-  const isPrepared = isCantrip || prepState !== "unprepared";
+  const prepState = spell.preparedState || "prepared";
+  const isUnprepared = prepState === "unprepared";
+  const isAlways = prepState === "always";
+  const isPrepared = prepState !== "unprepared";
 
   const hasBuffBonuses = Array.isArray(spell.passiveBonuses) && spell.passiveBonuses.length > 0;
   const isSpellActive = spell.isConcentration ? Boolean(spell.isConcentrating) : Boolean(spell.isBuffActive);
@@ -248,7 +292,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
         <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5 relative group/spheader">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             {isHiddenCard && <EyeClosedIcon className="size-3.5 text-mirage-400 shrink-0" />}
-            {!isCantrip && !isReadOnly && (
+            {!isReadOnly && (
               <button
                 type="button"
                 onPointerDown={e => e.stopPropagation()}
@@ -342,7 +386,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
           )}
         </div>
 
-        {/* Layer 2: Cast button and reference pills */}
+        {/* Layer 2: Cast button and reference pills with breakdown tooltips */}
         <div
           onPointerDown={e => e.stopPropagation()}
           className="px-3 pb-2 flex flex-wrap gap-1.5 items-center"
@@ -378,74 +422,122 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
             </button>
           )}
 
-          {showHit &&
-            (isCantrip ? (
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  playClickSound();
-                  rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
-                }}
-                className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none"
-              >
-                <HitBadgeIcon />
-                <span>{formatModifier(totalHit)}</span>
-              </button>
-            ) : (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 bg-sky-100/70 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-sky-300/60 dark:border-sky-400/25",
-                  shouldDimContent && "opacity-40 grayscale"
-                )}
-              >
-                <HitBadgeIcon />
-                <span>{formatModifier(totalHit)}</span>
-              </span>
-            ))}
+          {showHit && (
+            <FloatingHoverCard
+              cardWidth={210}
+              content={
+                <div className="flex flex-col gap-1">
+                  <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                    <span>法術命中明細</span>
+                    <span className="font-mono">{formatModifier(totalHit)}</span>
+                  </div>
+                  {spellHitBreakdown.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                      <span className="text-gray-300 truncate">{item.label}</span>
+                      <span className="text-white font-mono shrink-0">{item.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              }
+            >
+              {isCantrip ? (
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    playClickSound();
+                    rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
+                  }}
+                  className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none"
+                >
+                  <HitBadgeIcon />
+                  <span>{formatModifier(totalHit)}</span>
+                </button>
+              ) : (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 bg-sky-100/70 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-sky-300/60 dark:border-sky-400/25",
+                    shouldDimContent && "opacity-40 grayscale"
+                  )}
+                >
+                  <HitBadgeIcon />
+                  <span>{formatModifier(totalHit)}</span>
+                </span>
+              )}
+            </FloatingHoverCard>
+          )}
 
-          {showDamage &&
-            damageLabel &&
-            (isCantrip ? (
-              <button
-                onClick={e => {
-                  e.stopPropagation();
-                  playClickSound();
-                  rollDice(
-                    scaledDice || "1d6",
-                    dmgFlat,
-                    spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
-                  );
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none",
-                  spell.isHealing
-                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-400/40"
-                    : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40"
-                )}
-              >
-                {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
-                <span>{damageLabel}</span>
-                {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
-                  <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
-                )}
-              </button>
-            ) : (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black border",
-                  spell.isHealing
-                    ? "bg-emerald-100/70 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-300/60 dark:border-emerald-400/25"
-                    : "bg-rose-100/70 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-300/60 dark:border-rose-400/25",
-                  shouldDimContent && "opacity-40 grayscale"
-                )}
-              >
-                {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
-                <span>{damageLabel}</span>
-                {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
-                  <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
-                )}
-              </span>
-            ))}
+          {showDamage && damageLabel && (
+            <FloatingHoverCard
+              cardWidth={215}
+              content={
+                <div className="flex flex-col gap-1">
+                  <div
+                    className={cn(
+                      "font-black border-b border-white/10 pb-1 flex items-center justify-between",
+                      spell.isHealing ? "text-emerald-400" : "text-rose-400"
+                    )}
+                  >
+                    <span>{spell.isHealing ? "治療骰數明細" : "傷害骰數明細"}</span>
+                    <span className="font-mono">{damageLabel}</span>
+                  </div>
+                  {spellDmgBreakdown.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                      <span className="text-gray-300 truncate">{item.label}</span>
+                      <span className="text-white font-mono shrink-0">{item.detail}</span>
+                    </div>
+                  ))}
+                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+                    <div className="flex items-center justify-between text-[11px] font-bold pt-0.5 border-t border-white/10">
+                      <span className="text-gray-400">傷害類型</span>
+                      <span className="text-rose-300">{DAMAGE_TYPES[spell.damageType]}</span>
+                    </div>
+                  )}
+                </div>
+              }
+            >
+              {isCantrip ? (
+                <button
+                  onClick={e => {
+                    e.stopPropagation();
+                    playClickSound();
+                    rollDice(
+                      scaledDice || "1d6",
+                      dmgFlat,
+                      spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
+                    );
+                  }}
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none",
+                    spell.isHealing
+                      ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-400/40"
+                      : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40"
+                  )}
+                >
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  <span>{damageLabel}</span>
+                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+                    <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
+                  )}
+                </button>
+              ) : (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black border",
+                    spell.isHealing
+                      ? "bg-emerald-100/70 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-300/60 dark:border-emerald-400/25"
+                      : "bg-rose-100/70 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-300/60 dark:border-rose-400/25",
+                    shouldDimContent && "opacity-40 grayscale"
+                  )}
+                >
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  <span>{damageLabel}</span>
+                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+                    <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
+                  )}
+                </span>
+              )}
+            </FloatingHoverCard>
+          )}
 
           {spell.hasSaveDc && (
             <span
@@ -501,7 +593,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
             </button>
           )}
 
-          {spell.embersId && isCantrip && (
+          {spell.embersId && isCantrip && canCastEmbers && (
             <button
               type="button"
               onClick={e => {
@@ -571,7 +663,8 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
 });
 
 export default function SpellsTab() {
-  const { token, role, isReadOnly, profBonus, viewMode } = useTokenState();
+  const { token, role, isReadOnly, profBonus, viewMode, campaignSettings } = useTokenState();
+  const canCastEmbers = role === "GM" || campaignSettings.allowPlayerEmbers;
   const { updateTokenData, updateMultipleTokenData, updateTokenObjectKey } = useTokenDispatch() as any;
 
   const [levelFilter, setLevelFilter] = useState<string>("all");
@@ -664,6 +757,10 @@ export default function SpellsTab() {
   const preparedCount = unifiedSpells.filter(
     s => s.level > 0 && (s.preparedState || "prepared") === "prepared"
   ).length;
+  const maxCantrips = Number(prepLimitCfg?.cantripMax) || 0;
+  const preparedCantripCount = unifiedSpells.filter(
+    s => s.level === 0 && (s.preparedState || "prepared") === "prepared"
+  ).length;
 
   const concentratingSpell = unifiedSpells.find(s => s.isConcentration && s.isConcentrating);
   const conSaveBonus =
@@ -674,7 +771,7 @@ export default function SpellsTab() {
   const isPlayerView = role !== "GM" || isReadOnly;
   const visibleSpellsPool = unifiedSpells.filter(sp => {
     if (isPlayerView && sp.isHidden) return false;
-    if (showPreparedOnly && sp.level > 0 && (sp.preparedState || "prepared") === "unprepared") {
+    if (showPreparedOnly && (sp.preparedState || "prepared") === "unprepared") {
       return false;
     }
     if (castingFilter === "ritual") return Boolean(sp.isRitual);
@@ -809,13 +906,19 @@ export default function SpellsTab() {
   };
 
   const handleTogglePrepared = async (sp: CustomSpell) => {
-    if (sp.level === 0) return;
     const cur = sp.preparedState || "prepared";
     const next: "unprepared" | "prepared" | "always" = cur === "unprepared" ? "prepared" : "unprepared";
 
-    if (next === "prepared" && maxPrepared > 0 && preparedCount >= maxPrepared) {
-      showFailBanner(`記憶額度已滿 ${preparedCount}/${maxPrepared}`);
-      return;
+    if (next === "prepared") {
+      if (sp.level === 0) {
+        if (maxCantrips > 0 && preparedCantripCount >= maxCantrips) {
+          showFailBanner(`戲法配備額度已滿 ${preparedCantripCount}/${maxCantrips}`);
+          return;
+        }
+      } else if (maxPrepared > 0 && preparedCount >= maxPrepared) {
+        showFailBanner(`記憶額度已滿 ${preparedCount}/${maxPrepared}`);
+        return;
+      }
     }
 
     if (next === "unprepared") playRemoveSound();
@@ -1401,22 +1504,79 @@ export default function SpellsTab() {
 
           {token.spellcastingAbility !== "none" && (
             <div className="flex items-center gap-5">
-              <div className="flex flex-col items-center">
-                <span className={cn("text-[10px] font-bold", statTheme.text)}>豁免 DC</span>
-                <span className={cn("text-xl font-black", statTheme.value)}>{spellSaveDc}</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <span className={cn("text-[10px] font-bold", statTheme.text)}>法術攻擊</span>
-                <button
-                  onClick={() => {
-                    playClickSound();
-                    rollDice("1d20", spellAttackBonus, "法術攻擊");
-                  }}
-                  className={cn("text-xl font-black hover:scale-125 transition-all outline-none cursor-pointer", statTheme.value)}
-                >
-                  {formatModifier(spellAttackBonus)}
-                </button>
-              </div>
+              <FloatingHoverCard
+                cardWidth={205}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
+                      <span>法術豁免 DC 明細</span>
+                      <span className="font-mono">{spellSaveDc}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-gray-300">基礎值</span>
+                      <span className="font-mono text-white">8</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-gray-300">熟練加值</span>
+                      <span className="font-mono text-white">{formatModifier(profBonus)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-gray-300">
+                        {ABILITY_NAMES[token.spellcastingAbility]}調整值
+                      </span>
+                      <span className="font-mono text-white">{formatModifier(spellcastingMod)}</span>
+                    </div>
+                  </div>
+                }
+              >
+                <div className="flex flex-col items-center cursor-default">
+                  <span className={cn("text-[10px] font-bold", statTheme.text)}>豁免 DC</span>
+                  <span className={cn("text-xl font-black", statTheme.value)}>{spellSaveDc}</span>
+                </div>
+              </FloatingHoverCard>
+
+              <FloatingHoverCard
+                cardWidth={205}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                      <span>法術攻擊明細</span>
+                      <span className="font-mono">{formatModifier(spellAttackBonus)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-gray-300">
+                        {ABILITY_NAMES[token.spellcastingAbility]}調整值
+                      </span>
+                      <span className="font-mono text-white">{formatModifier(spellcastingMod)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold">
+                      <span className="text-gray-300">熟練加值</span>
+                      <span className="font-mono text-white">{formatModifier(profBonus)}</span>
+                    </div>
+                    {passiveTotals.exhaustionD20Penalty > 0 && (
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-rose-300">力竭 Lv {exhaustionLevel}</span>
+                        <span className="font-mono text-rose-300">
+                          -{passiveTotals.exhaustionD20Penalty}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                }
+              >
+                <div className="flex flex-col items-center">
+                  <span className={cn("text-[10px] font-bold", statTheme.text)}>法術攻擊</span>
+                  <button
+                    onClick={() => {
+                      playClickSound();
+                      rollDice("1d20", spellAttackBonus, "法術攻擊");
+                    }}
+                    className={cn("text-xl font-black hover:scale-125 transition-all outline-none cursor-pointer", statTheme.value)}
+                  >
+                    {formatModifier(spellAttackBonus)}
+                  </button>
+                </div>
+              </FloatingHoverCard>
             </div>
           )}
 
@@ -1673,6 +1833,7 @@ export default function SpellsTab() {
                           frameStyle={spellFrameStyle}
                           slotStatus={getSpellSlotStatus(spell)}
                           exhaustionPenalty={passiveTotals.exhaustionD20Penalty}
+                          canCastEmbers={canCastEmbers}
                           onEdit={(sp: CustomSpell) =>
                             openSpellWorkshopModal(token.item.id, { spellId: sp.id, mode: "manage" })
                           }
@@ -2023,7 +2184,7 @@ export default function SpellsTab() {
                     </div>
                   )}
 
-                  {castModalState.spell.embersId && (
+                  {castModalState.spell.embersId && canCastEmbers && (
                     <button
                       type="button"
                       onClick={() => {

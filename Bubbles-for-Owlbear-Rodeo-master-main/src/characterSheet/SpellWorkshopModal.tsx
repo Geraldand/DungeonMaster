@@ -27,6 +27,12 @@ import Token, {
 } from "@/metadataHelpers/TokenType";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
+  CampaignSettings,
+  DEFAULT_CAMPAIGN_SETTINGS,
+  parseCampaignSettings
+} from "@/metadataHelpers/settingMetadataHelpers";
+import { getPluginMetadata } from "@/metadataHelpers/metadataHelpers";
+import {
   ABILITY_NAMES,
   DAMAGE_TYPES,
   SKILLS_INFO,
@@ -158,6 +164,9 @@ export default function SpellWorkshopModal({
 }) {
   const [token, setToken] = useState<Token | null>(null);
   const [role, setRole] = useState<"GM" | "PLAYER">("PLAYER");
+  const [campaignSettings, setCampaignSettings] = useState<CampaignSettings>(
+    DEFAULT_CAMPAIGN_SETTINGS
+  );
   const [leftPaneMode, setLeftPaneMode] = useState<"manage" | "backpack">(
     initialMode === "backpack" ? "backpack" : "manage"
   );
@@ -226,6 +235,9 @@ export default function SpellWorkshopModal({
     OBR.player.getRole().then(r => {
       if (isMounted) setRole(r);
     });
+    OBR.room.getMetadata().then(meta => {
+      if (isMounted) setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
+    });
 
     const load = async () => {
       const items = await OBR.scene.items.getItems([tokenId]);
@@ -246,6 +258,9 @@ export default function SpellWorkshopModal({
     };
     load();
 
+    const unsubRoom = OBR.room.onMetadataChange(meta => {
+      if (isMounted) setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
+    });
     const unsub = OBR.scene.items.onChange(items => {
       const found = items.find(i => i.id === tokenId);
       if (found && isMounted) {
@@ -255,6 +270,7 @@ export default function SpellWorkshopModal({
 
     return () => {
       isMounted = false;
+      unsubRoom();
       unsub();
     };
   }, [tokenId, spellId, initialized]);
@@ -281,25 +297,36 @@ export default function SpellWorkshopModal({
       ? getAbilityModifier(token.abilities[token.spellcastingAbility] || 10)
       : 0;
   const prepLimitCfg: SpellPrepLimitConfig | undefined = rawMeta.spellPrepLimit;
+  const canEditEmbers = role === "GM" || campaignSettings.allowPlayerEmbers;
   const maxPrepared = computePreparedSpellLimit(prepLimitCfg, token.level || 1, spellMod);
   const preparedCount = unifiedSpells.filter(
-    s => s.level > 0 && s.preparedState === "prepared"
+    s => s.level > 0 && (s.preparedState || "prepared") === "prepared"
   ).length;
-  const cantripCount = unifiedSpells.filter(s => s.level === 0).length;
+  const maxCantrips = Number(prepLimitCfg?.cantripMax) || 0;
+  const cantripCount = unifiedSpells.filter(
+    s => s.level === 0 && (s.preparedState || "prepared") === "prepared"
+  ).length;
 
   const isDirty = JSON.stringify(form) !== savedSnapshot;
 
-  // Cycle prepared state directly from organizer list with remember / remove sounds
+  // Cycle prepared state for both cantrips and leveled spells directly from organizer list
   const handleCyclePreparedState = async (sp: CustomSpell) => {
-    if (sp.level === 0) return;
     const cur = sp.preparedState || "prepared";
-    let next: "unprepared" | "prepared" | "always" =
+    const next: "unprepared" | "prepared" | "always" =
       cur === "unprepared" ? "prepared" : cur === "prepared" ? "always" : "unprepared";
 
-    if (next === "prepared" && maxPrepared > 0 && preparedCount >= maxPrepared) {
-      playFailToCastSound();
-      triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}`);
-      return;
+    if (next === "prepared") {
+      if (sp.level === 0) {
+        if (maxCantrips > 0 && cantripCount >= maxCantrips) {
+          playFailToCastSound();
+          triggerToast(`戲法配備額度已滿 ${cantripCount}/${maxCantrips}`);
+          return;
+        }
+      } else if (maxPrepared > 0 && preparedCount >= maxPrepared) {
+        playFailToCastSound();
+        triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}`);
+        return;
+      }
     }
 
     if (next === "unprepared") playRemoveSound();
@@ -357,26 +384,32 @@ export default function SpellWorkshopModal({
     if (!form.name.trim()) return;
 
     const existingRecord = form.id ? unifiedSpells.find(s => s.id === form.id) : null;
-    const wasAlreadyPrepared =
-      existingRecord && existingRecord.level > 0 && existingRecord.preparedState === "prepared";
+    const wasAlreadyPreparedSameTier =
+      existingRecord &&
+      (existingRecord.level === 0) === (form.level === 0) &&
+      (existingRecord.preparedState || "prepared") === "prepared";
     let resolvedPrepState: "unprepared" | "prepared" | "always" =
-      form.level === 0 ? "always" : form.preparedState || "prepared";
+      form.preparedState || "prepared";
 
-    // Block exceeding prepared spell cap when creating or saving a leveled spell
-    if (
-      form.level > 0 &&
-      resolvedPrepState === "prepared" &&
-      !wasAlreadyPrepared &&
-      maxPrepared > 0 &&
-      preparedCount >= maxPrepared
-    ) {
-      if (!form.id) {
-        resolvedPrepState = "unprepared";
-        triggerToast("記憶額度已滿，已收錄至法術書");
-      } else {
-        playFailToCastSound();
-        triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}，請先移出其他法術`);
-        return;
+    if (resolvedPrepState === "prepared" && !wasAlreadyPreparedSameTier) {
+      if (form.level === 0 && maxCantrips > 0 && cantripCount >= maxCantrips) {
+        if (!form.id) {
+          resolvedPrepState = "unprepared";
+          triggerToast("戲法額度已滿，已收錄至法術書");
+        } else {
+          playFailToCastSound();
+          triggerToast(`戲法配備額度已滿 ${cantripCount}/${maxCantrips}，請先移出其他戲法`);
+          return;
+        }
+      } else if (form.level > 0 && maxPrepared > 0 && preparedCount >= maxPrepared) {
+        if (!form.id) {
+          resolvedPrepState = "unprepared";
+          triggerToast("記憶額度已滿，已收錄至法術書");
+        } else {
+          playFailToCastSound();
+          triggerToast(`記憶額度已滿 ${preparedCount}/${maxPrepared}，請先移出其他法術`);
+          return;
+        }
       }
     }
 
@@ -735,7 +768,7 @@ export default function SpellWorkshopModal({
                     const isCurrent = form.id === sp.id;
                     const delKey = `sp-${sp.id}`;
                     const isConfirming = confirmDeleteKey === delKey;
-                    const prepState = sp.level === 0 ? "always" : sp.preparedState || "prepared";
+                    const prepState = sp.preparedState || "prepared";
 
                     return (
                       <div
@@ -765,34 +798,30 @@ export default function SpellWorkshopModal({
                         </div>
 
                         <div className="flex items-center justify-between gap-1">
-                          {sp.level === 0 ? (
-                            <span className="text-[10px] font-bold text-sky-400">常駐戲法</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                handleCyclePreparedState(sp);
-                              }}
-                              className={cn(
-                                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border transition-colors outline-none",
-                                prepState === "always"
-                                  ? "bg-amber-500/20 text-amber-300 border-amber-400/40"
-                                  : prepState === "prepared"
-                                  ? "bg-[#bb99ff]/20 text-[#bb99ff] border-[#bb99ff]/40"
-                                  : "bg-mirage-100 dark:bg-mirage-900 text-mirage-400 border-transparent"
-                              )}
-                            >
-                              <BookmarkIcon className="size-3" />
-                              <span>
-                                {prepState === "always"
-                                  ? "常駐記憶"
-                                  : prepState === "prepared"
-                                  ? "已記憶"
-                                  : "未記憶"}
-                              </span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              handleCyclePreparedState(sp);
+                            }}
+                            className={cn(
+                              "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border transition-colors outline-none",
+                              prepState === "always"
+                                ? "bg-amber-500/20 text-amber-300 border-amber-400/40"
+                                : prepState === "prepared"
+                                ? "bg-[#bb99ff]/20 text-[#bb99ff] border-[#bb99ff]/40"
+                                : "bg-mirage-100 dark:bg-mirage-900 text-mirage-400 border-transparent"
+                            )}
+                          >
+                            <BookmarkIcon className="size-3" />
+                            <span>
+                              {prepState === "always"
+                                ? "常駐記憶"
+                                : prepState === "prepared"
+                                ? "已記憶"
+                                : "未記憶"}
+                            </span>
+                          </button>
 
                           <button
                             type="button"
@@ -979,7 +1008,7 @@ export default function SpellWorkshopModal({
                     ...form,
                     level: nextLvl,
                     cantripScaling: nextLvl === 0 ? true : form.cantripScaling,
-                    preparedState: nextLvl === 0 ? "always" : form.preparedState || "prepared"
+                    preparedState: form.preparedState || "prepared"
                   });
                 }}
               >
@@ -1015,29 +1044,23 @@ export default function SpellWorkshopModal({
                 </Select>
               </div>
 
-              {form.level > 0 ? (
-                <div className="flex items-center bg-mirage-50 dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5">
-                  <span className="text-[10px] font-black text-mirage-400 shrink-0">記憶</span>
-                  <Select
-                    value={form.preparedState || "prepared"}
-                    onValueChange={(v: any) => setForm({ ...form, preparedState: v })}
-                  >
-                    <SelectTrigger className="h-7 border-none bg-transparent text-xs font-bold p-0 flex-1">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent position="popper" className="z-[9999] rounded-2xl">
-                      <SelectItem value="prepared" className="text-xs rounded-xl">已記憶</SelectItem>
-                      <SelectItem value="unprepared" className="text-xs rounded-xl">僅收錄法術書</SelectItem>
-                      <SelectItem value="always" className="text-xs rounded-xl">常駐記憶，不佔上限</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <QuestionTrigger topic="常駐記憶適用於牧師領域、聖武士誓言與結社法術，不計入每日記憶上限。" />
-                </div>
-              ) : (
-                <div className="flex items-center justify-center bg-mirage-50 dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 h-8 px-3 text-[11px] font-bold text-sky-400">
-                  戲法免消耗法術位
-                </div>
-              )}
+              <div className="flex items-center bg-mirage-50 dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5">
+                <span className="text-[10px] font-black text-mirage-400 shrink-0">記憶</span>
+                <Select
+                  value={form.preparedState || "prepared"}
+                  onValueChange={(v: any) => setForm({ ...form, preparedState: v })}
+                >
+                  <SelectTrigger className="h-7 border-none bg-transparent text-xs font-bold p-0 flex-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="z-[9999] rounded-2xl">
+                    <SelectItem value="prepared" className="text-xs rounded-xl">已記憶</SelectItem>
+                    <SelectItem value="unprepared" className="text-xs rounded-xl">僅收錄法術書</SelectItem>
+                    <SelectItem value="always" className="text-xs rounded-xl">常駐記憶，不佔上限</SelectItem>
+                  </SelectContent>
+                </Select>
+                <QuestionTrigger topic="常駐記憶適用於牧師領域、聖武士誓言與結社法術，不計入每日記憶上限。" />
+              </div>
             </div>
           </div>
 
@@ -1468,7 +1491,7 @@ export default function SpellWorkshopModal({
                 </div>
               )}
 
-              {role === "GM" && (
+              {canEditEmbers && (
                 <div className="pt-1">
                   <EmbersSelector form={form} setForm={setForm} />
                 </div>

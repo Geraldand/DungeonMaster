@@ -26,6 +26,7 @@ import {
 } from "../SheetComponents";
 import {
   ABILITY_NAMES,
+  ABILITIES_INFO,
   SKILL_GROUPS,
   SKILLS_INFO,
   DAMAGE_TYPES,
@@ -65,7 +66,7 @@ const SKILL_ABILITY_FILTERS = [
 const QUICK_LANGUAGES = ["通用語", "精靈語", "矮人語", "龍語", "巨人語", "地精語", "煉獄語", "深淵語", "天界語", "木族語", "地底通用語"];
 
 export default function StatsTab() {
-  const { token, isReadOnly } = useTokenState();
+  const { token, name, isReadOnly } = useTokenState();
   const { updateTokenData, updateMultipleTokenData } = useTokenDispatch() as any;
 
   const [skillAbilityFilter, setSkillAbilityFilter] = useState<string>("all");
@@ -246,16 +247,26 @@ export default function StatsTab() {
         if (json.characterTraits) updates["characterTraits"] = json.characterTraits;
 
         if (json.spellThemeOverride) updates["spellThemeOverride"] = json.spellThemeOverride;
+        if (json.spellFrameStyle) updates["spellFrameStyle"] = json.spellFrameStyle;
+        if (json.spellPrepLimit) updates["spellPrepLimit"] = json.spellPrepLimit;
+        if (json.spellLoadouts) updates["spellLoadouts"] = json.spellLoadouts;
+        if (json.pactMagic) updates["pactMagic"] = json.pactMagic;
         if (json.inventory) updates["inventory"] = json.inventory;
         if (json.currency) updates["currency"] = json.currency;
         if (json.trackers) updates["trackers"] = json.trackers;
         if (json.journalCards) updates["journalCards"] = json.journalCards;
 
         if (json.xp !== undefined) updates["xp"] = Number(json.xp);
+        if (json.exhaustion !== undefined) updates["exhaustion"] = Number(json.exhaustion);
         if (json.deathSaves !== undefined) updates["deathSaves"] = json.deathSaves;
         if (json.hitDiceType !== undefined) updates["hitDiceType"] = json.hitDiceType;
         if (json.currentHitDice !== undefined) updates["currentHitDice"] = Number(json.currentHitDice);
         if (json.heroicInspiration !== undefined) updates["heroicInspiration"] = Boolean(json.heroicInspiration);
+        if (json.roleplayAnchors) updates["roleplayAnchors"] = json.roleplayAnchors;
+        if (Array.isArray(json.portraitGallery)) updates["portraitGallery"] = json.portraitGallery;
+        if (typeof json.portraitLore === "string") updates["portraitLore"] = json.portraitLore;
+        if (Array.isArray(json.revealedInfo)) updates["revealedInfo"] = json.revealedInfo;
+        if (Array.isArray(json.hiddenTags)) updates["hiddenTags"] = json.hiddenTags;
 
         if (json.actionOrder) updates["actionOrder"] = json.actionOrder;
         if (json.tagOrder) updates["tagOrder"] = json.tagOrder;
@@ -293,16 +304,26 @@ export default function StatsTab() {
       characterTraits: traits,
 
       spellThemeOverride: token.spellThemeOverride,
+      spellFrameStyle: rawMetadata.spellFrameStyle || "modern",
+      spellPrepLimit: rawMetadata.spellPrepLimit,
+      spellLoadouts: rawMetadata.spellLoadouts,
+      pactMagic: rawMetadata.pactMagic,
       inventory: token.inventory,
       currency: token.currency,
       trackers: trackers,
       journalCards: journalCards,
 
       xp: rawMetadata.xp || 0,
+      exhaustion: rawMetadata.exhaustion || 0,
       deathSaves: rawMetadata.deathSaves || { successes: 0, failures: 0 },
       hitDiceType: rawMetadata.hitDiceType || "d8",
       currentHitDice: rawMetadata.currentHitDice !== undefined ? rawMetadata.currentHitDice : token.level,
       heroicInspiration: rawMetadata.heroicInspiration || false,
+      roleplayAnchors: rawMetadata.roleplayAnchors,
+      portraitGallery: rawMetadata.portraitGallery || [],
+      portraitLore: rawMetadata.portraitLore || "",
+      revealedInfo: rawMetadata.revealedInfo || [],
+      hiddenTags: rawMetadata.hiddenTags || [],
 
       actionOrder: token.actionOrder,
       tagOrder: token.tagOrder,
@@ -343,13 +364,19 @@ export default function StatsTab() {
       <div className="grid grid-cols-6 gap-2">
         {(Object.keys(ABILITY_NAMES) as Array<keyof typeof ABILITY_NAMES>).map(ab => {
           const isOverridden = overriddenAbilities[ab];
+          const abilityInfo = ABILITIES_INFO[ab];
           const rawAbilityMod = getAbilityModifier(effectiveAbilities[ab]);
           const activeMod = rawAbilityMod - passiveTotals.exhaustionD20Penalty;
+          const pb = getProficiencyBonus(token.level);
           const saveExtra = passiveTotals.all_saves + passiveTotals.saves[ab];
           const saveAdv =
             passiveTotals.advantageTargets.all_saves || passiveTotals.advantageTargets.saves[ab];
           const totalSave =
             getSaveBonus(ab, effectiveAbilities, token.saves, token.level) + saveExtra;
+          const saveExtraSources = [
+            ...(passiveTotals.allSaveSources || []),
+            ...(passiveTotals.saveSources?.[ab] || [])
+          ];
 
           return (
             <div
@@ -361,21 +388,57 @@ export default function StatsTab() {
                   : "bg-mirage-100/50 dark:bg-mirage-900/40 border-transparent"
               )}
             >
-              <span className="text-[10px] font-bold text-mirage-500 mb-0.5">
-                {ABILITY_NAMES[ab]}
-              </span>
-              <button
-                onClick={() => {
-                  playClickSound();
-                  rollDice("1d20", activeMod, `${ABILITY_NAMES[ab]}檢定`);
-                }}
-                className={cn(
-                  "text-[17px] font-black my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500",
-                  isOverridden ? "text-[#bb99ff]" : "text-primary dark:text-primary-dark"
-                )}
+              <FloatingHoverCard
+                cardWidth={240}
+                content={
+                  <div className="flex flex-col gap-1.5">
+                    <div className="font-black text-[#bb99ff] flex items-center justify-between border-b border-white/10 pb-1">
+                      <span>{ABILITY_NAMES[ab]}檢定</span>
+                      <span className="font-mono">{formatModifier(activeMod)}</span>
+                    </div>
+                    <div className="text-[11px] font-bold text-amber-300">
+                      衡量：{abilityInfo.measures}
+                    </div>
+                    <p className="text-gray-200 text-xs leading-relaxed">
+                      {abilityInfo.checkDesc}
+                    </p>
+                    <div className="border-t border-white/10 pt-1.5 flex flex-col gap-0.5 text-[11px] font-bold">
+                      <div className="flex items-center justify-between">
+                        <span className="text-gray-300">
+                          {isOverridden
+                            ? `型態覆蓋 ${effectiveAbilities[ab]}，原值 ${token.abilities[ab]}`
+                            : `屬性值 ${token.abilities[ab]}`}
+                        </span>
+                        <span className="font-mono text-white">{formatModifier(rawAbilityMod)}</span>
+                      </div>
+                      {passiveTotals.exhaustionD20Penalty > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-rose-300">力竭 Lv {exhaustion}</span>
+                          <span className="font-mono text-rose-300">-{passiveTotals.exhaustionD20Penalty}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                }
               >
-                {formatModifier(activeMod)}
-              </button>
+                <div className="flex flex-col items-center">
+                  <span className="text-[10px] font-bold text-mirage-500 mb-0.5">
+                    {ABILITY_NAMES[ab]}
+                  </span>
+                  <button
+                    onClick={() => {
+                      playClickSound();
+                      rollDice("1d20", activeMod, `${ABILITY_NAMES[ab]}檢定`);
+                    }}
+                    className={cn(
+                      "text-[17px] font-black my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500",
+                      isOverridden ? "text-[#bb99ff]" : "text-primary dark:text-primary-dark"
+                    )}
+                  >
+                    {formatModifier(activeMod)}
+                  </button>
+                </div>
+              </FloatingHoverCard>
 
               {isOverridden ? (
                 <div className="flex items-center justify-center gap-1 mt-1">
@@ -422,21 +485,56 @@ export default function StatsTab() {
                   }}
                   className="w-3.5 h-3.5 rounded-full border-mirage-300 dark:border-mirage-700 data-[state=checked]:bg-primary data-[state=checked]:border-primary"
                 />
-                <button
-                  onClick={() => {
-                    playClickSound();
-                    rollDice("1d20", totalSave, `${ABILITY_NAMES[ab]}豁免`);
-                  }}
-                  className={cn(
-                    "font-bold text-xs hover:text-sky-500 hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none cursor-pointer flex items-center gap-0.5",
-                    saveExtra !== 0 || isOverridden
-                      ? "text-[#bb99ff] font-black"
-                      : "text-primary dark:text-primary-dark"
-                  )}
+                <FloatingHoverCard
+                  cardWidth={230}
+                  content={
+                    <div className="flex flex-col gap-1.5">
+                      <div className="font-black text-[#bb99ff] flex items-center justify-between border-b border-white/10 pb-1">
+                        <span>{ABILITY_NAMES[ab]}豁免</span>
+                        <span className="font-mono">{formatModifier(totalSave)}</span>
+                      </div>
+                      <p className="text-gray-200 text-xs leading-relaxed">
+                        {abilityInfo.saveDesc}
+                      </p>
+                      <div className="border-t border-white/10 pt-1.5 flex flex-col gap-0.5 text-[11px] font-bold">
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-300">
+                            {ABILITY_NAMES[ab]}調整值{isOverridden ? "・型態" : ""}
+                          </span>
+                          <span className="font-mono text-white">{formatModifier(rawAbilityMod)}</span>
+                        </div>
+                        {token.saves[ab] && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-sky-300">豁免熟練</span>
+                            <span className="font-mono text-white">{formatModifier(pb)}</span>
+                          </div>
+                        )}
+                        {saveExtraSources.map((src, i) => (
+                          <div key={i} className="flex items-center justify-between gap-2">
+                            <span className="text-[#bb99ff] truncate">{src.label}</span>
+                            <span className="font-mono text-emerald-300 shrink-0">{src.detail}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  }
                 >
-                  <span>{formatModifier(totalSave)}</span>
-                  {saveAdv && <span className="text-[9px] text-emerald-400 font-black">優</span>}
-                </button>
+                  <button
+                    onClick={() => {
+                      playClickSound();
+                      rollDice("1d20", totalSave, `${ABILITY_NAMES[ab]}豁免`, token.item.id, saveAdv ? "ADVANTAGE" : null, name);
+                    }}
+                    className={cn(
+                      "font-bold text-xs hover:text-sky-500 hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none cursor-pointer flex items-center gap-0.5",
+                      saveExtra !== 0 || isOverridden
+                        ? "text-[#bb99ff] font-black"
+                        : "text-primary dark:text-primary-dark"
+                    )}
+                  >
+                    <span>{formatModifier(totalSave)}</span>
+                    {saveAdv && <span className="text-[9px] text-emerald-400 font-black">優</span>}
+                  </button>
+                </FloatingHoverCard>
               </div>
             </div>
           );
@@ -813,7 +911,7 @@ export default function StatsTab() {
                           onClick={e => {
                             e.stopPropagation();
                             playClickSound();
-                            rollDice("1d20", totalBonus, `${skillInfo.name}檢定`);
+                            rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillAdv ? "ADVANTAGE" : null, name);
                           }}
                           className="text-[13px] font-bold truncate outline-none transition-colors text-left hover:text-[#bb99ff]"
                         >
@@ -858,7 +956,7 @@ export default function StatsTab() {
                         onClick={e => {
                           e.stopPropagation();
                           playClickSound();
-                          rollDice("1d20", totalBonus, `${skillInfo.name}檢定`);
+                          rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillAdv ? "ADVANTAGE" : null, name);
                         }}
                         className={cn(
                           "text-[13px] font-bold font-mono shrink-0 transition-all outline-none hover:scale-125 hover:-translate-y-0.5 hover:text-[#bb99ff] flex items-center gap-1",

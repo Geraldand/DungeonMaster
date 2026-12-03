@@ -1,6 +1,13 @@
 // File: src/characterSheet/ImageCropper.tsx
-import React, { useState, useRef, useEffect } from "react";
-import { Cross2Icon, ResetIcon, ZoomInIcon, ZoomOutIcon } from "@radix-ui/react-icons";
+import React, { useState, useRef, useEffect, useMemo } from "react";
+import {
+  Cross2Icon,
+  ResetIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from "@radix-ui/react-icons";
 
 export interface ImageCrop {
   x: number;
@@ -14,8 +21,13 @@ export const DEFAULT_IMAGE_CROP: ImageCrop = {
   scale: 1
 };
 
-// Compress uploaded local image file into lightweight DataURL
-export function compressImageFile(file: File, maxDim = 600, quality = 0.8): Promise<string> {
+// Compress uploaded local image file into a lightweight DataURL that safely fits under OBR's 16KB per-key limit
+export function compressImageFile(
+  file: File,
+  maxDim = 480,
+  quality = 0.78,
+  maxBytes = 10500
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -32,16 +44,34 @@ export function compressImageFile(file: File, maxDim = 600, quality = 0.8): Prom
             h = maxDim;
           }
         }
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(ev.target?.result as string);
-          return;
+
+        const renderAt = (targetW: number, targetH: number, q: number): string => {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(32, Math.round(targetW));
+          canvas.height = Math.max(32, Math.round(targetH));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return (ev.target?.result as string) || "";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL("image/jpeg", q);
+        };
+
+        let curW = w;
+        let curH = h;
+        let curQ = quality;
+        let result = renderAt(curW, curH, curQ);
+
+        // Iteratively lower quality and dimensions until the DataURL fits under maxBytes
+        for (let attempt = 0; attempt < 10 && result.length > maxBytes; attempt++) {
+          if (curQ > 0.35) {
+            curQ = Math.max(0.3, Number((curQ - 0.14).toFixed(2)));
+          } else {
+            curW = Math.max(96, Math.round(curW * 0.76));
+            curH = Math.max(96, Math.round(curH * 0.76));
+          }
+          result = renderAt(curW, curH, curQ);
         }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", quality));
+
+        resolve(result);
       };
       img.onerror = reject;
       img.src = ev.target?.result as string;
@@ -97,16 +127,39 @@ export function CroppedImage({
   );
 }
 
-// Full-artwork lightbox overlay with GPU-accelerated drag pan and wheel zoom
+// Full-artwork lightbox overlay supporting multi-image gallery browsing, zoom/pan, and lore description
 export function LightboxOverlay({
   src,
+  images,
+  open,
+  initialIndex = 0,
   title,
+  description,
+  headerActions,
+  footerExtra,
   onClose
 }: {
   src: string | null;
+  images?: string[];
+  open?: boolean;
+  initialIndex?: number;
   title?: string;
+  description?: string;
+  headerActions?: React.ReactNode;
+  footerExtra?: React.ReactNode;
   onClose: () => void;
 }) {
+  const gallery = useMemo(() => {
+    if (images && images.length > 0) {
+      const cleaned = images.map(u => (u || "").trim()).filter(Boolean);
+      if (cleaned.length > 0) return cleaned;
+    }
+    return src ? [src] : [];
+  }, [images, src]);
+
+  const isVisible = open !== undefined ? open && gallery.length > 0 : Boolean(src && gallery.length > 0);
+
+  const [activeIndex, setActiveIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
@@ -115,26 +168,48 @@ export function LightboxOverlay({
   const panStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
   const hasDraggedRef = useRef(false);
 
+  const safeIndex = Math.min(activeIndex, Math.max(0, gallery.length - 1));
+  const activeSrc = gallery[safeIndex] || "";
+
+  useEffect(() => {
+    if (isVisible) {
+      const clampedInit = Math.max(0, Math.min(initialIndex, Math.max(0, gallery.length - 1)));
+      setActiveIndex(clampedInit);
+    }
+  }, [isVisible, initialIndex, gallery.length]);
+
   useEffect(() => {
     setZoom(1);
     offsetRef.current = { x: 0, y: 0 };
     setOffset({ x: 0, y: 0 });
     hasDraggedRef.current = false;
-  }, [src]);
+  }, [activeSrc]);
 
   useEffect(() => {
-    if (!src) return;
+    if (!isVisible) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (gallery.length > 1) {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          setActiveIndex(prev => (prev + 1) % gallery.length);
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [src, onClose]);
+  }, [isVisible, gallery.length, onClose]);
 
-  if (!src) return null;
+  if (!isVisible || !activeSrc) return null;
 
   const clampZoom = (val: number) => Math.max(0.5, Math.min(4, Number(val.toFixed(2))));
 
@@ -204,37 +279,46 @@ export function LightboxOverlay({
     onClose();
   };
 
+  const trimmedDescription = (description || "").trim();
+
   return (
     <div
       onClick={handleBackdropClick}
-      onWheel={handleWheel}
       className="fixed inset-0 z-[500] flex flex-col bg-black/85 backdrop-blur-md animate-in fade-in duration-150 select-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex items-center justify-between px-5 py-3 bg-black/50 border-b border-white/10 text-white shrink-0 z-10"
+        className="flex items-center justify-between px-4 py-2.5 bg-black/60 border-b border-white/10 text-white shrink-0 z-10 gap-2"
       >
-        <span className="font-black text-sm sm:text-base truncate pr-4">
-          {title || "檢視完整圖片"}
-        </span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-black text-sm sm:text-base truncate">
+            {title || "檢視完整圖片"}
+          </span>
+          {gallery.length > 1 && (
+            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-mono font-bold text-[#bb99ff] shrink-0">
+              {safeIndex + 1} / {gallery.length}
+            </span>
+          )}
+        </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          {headerActions}
           <button
             type="button"
             onClick={() => applyZoom(prev => clampZoom(prev - 0.25))}
             title="縮小"
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
           >
             <ZoomOutIcon className="size-4" />
           </button>
-          <span className="text-xs font-mono font-bold w-12 text-center text-gray-300">
+          <span className="text-xs font-mono font-bold w-11 text-center text-gray-300">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
             onClick={() => applyZoom(prev => clampZoom(prev + 0.25))}
             title="放大"
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
           >
             <ZoomInIcon className="size-4" />
           </button>
@@ -246,7 +330,7 @@ export function LightboxOverlay({
               setOffset({ x: 0, y: 0 });
             }}
             title="重置比例"
-            className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
           >
             <ResetIcon className="size-4" />
           </button>
@@ -254,7 +338,7 @@ export function LightboxOverlay({
             type="button"
             onClick={onClose}
             title="關閉檢視"
-            className="p-2 ml-1 rounded-full bg-white/15 hover:bg-rose-500/80 text-white transition-colors outline-none"
+            className="p-1.5 ml-0.5 rounded-full bg-white/15 hover:bg-rose-500/80 text-white transition-colors outline-none"
           >
             <Cross2Icon className="size-4" />
           </button>
@@ -262,17 +346,45 @@ export function LightboxOverlay({
       </div>
 
       <div
+        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`flex-1 min-h-0 flex items-center justify-center p-4 overflow-hidden ${
+        className={`relative flex-1 min-h-0 flex items-center justify-center p-4 overflow-hidden ${
           zoom > 1 ? (isPanning ? "cursor-grabbing" : "cursor-grab") : "cursor-default"
         }`}
       >
+        {gallery.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
+              }}
+              title="上一張"
+              className="absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/60 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 shadow-lg transition-colors outline-none"
+            >
+              <ChevronLeftIcon className="size-5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveIndex(prev => (prev + 1) % gallery.length);
+              }}
+              title="下一張"
+              className="absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/60 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 shadow-lg transition-colors outline-none"
+            >
+              <ChevronRightIcon className="size-5" />
+            </button>
+          </>
+        )}
+
         <img
           ref={imgRef}
-          src={src}
+          src={activeSrc}
           alt={title || "完整美術圖"}
           draggable={false}
           onClick={(e) => e.stopPropagation()}
@@ -283,10 +395,43 @@ export function LightboxOverlay({
           className="max-w-full max-h-full object-contain rounded-xl shadow-2xl"
         />
       </div>
+
+      {(gallery.length > 1 || trimmedDescription || footerExtra) && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="shrink-0 bg-black/75 border-t border-white/10 px-4 py-3 flex flex-col gap-2.5 max-h-[42vh] overflow-y-auto editor-scrollbar"
+        >
+          {gallery.length > 1 && (
+            <div className="flex items-center justify-center gap-2 overflow-x-auto pb-0.5">
+              {gallery.map((url, idx) => (
+                <button
+                  key={`${url}-${idx}`}
+                  type="button"
+                  onClick={() => setActiveIndex(idx)}
+                  className={`w-11 h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-all outline-none ${
+                    idx === safeIndex
+                      ? "border-[#bb99ff] scale-105 opacity-100"
+                      : "border-white/15 opacity-55 hover:opacity-90"
+                  }`}
+                >
+                  <img src={url} alt="" className="w-full h-full object-cover" draggable={false} />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {trimmedDescription && (
+            <div className="rounded-2xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-xs leading-relaxed text-gray-200 whitespace-pre-wrap select-text">
+              {trimmedDescription}
+            </div>
+          )}
+
+          {footerExtra}
+        </div>
+      )}
     </div>
   );
 }
-
 // Interactive cropper for adjusting focal point and zoom
 export function ImageCropper({
   src,
