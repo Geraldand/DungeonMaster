@@ -2149,7 +2149,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
-                      <span>{isRanged ? "遠程命中明細" : "近戰命中明細"}</span>
+                      <span>{isRanged ? "遠程命中" : "近戰命中"}</span>
                       <span className="font-mono">{toHitLabel}</span>
                     </div>
                     {hitBreakdown.length === 0 ? (
@@ -2199,7 +2199,7 @@ export const SortableActionItem = React.memo(function SortableActionItem({
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-rose-400 border-b border-white/10 pb-1 flex items-center justify-between">
-                      <span>傷害組成明細</span>
+                      <span>傷害組成</span>
                       <span className="font-mono">{damageLabel}</span>
                     </div>
                     {dmgBreakdown.map((item, idx) => (

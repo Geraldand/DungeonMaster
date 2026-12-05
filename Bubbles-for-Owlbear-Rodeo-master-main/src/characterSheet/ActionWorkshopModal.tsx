@@ -1848,7 +1848,7 @@ export default function ActionWorkshopModal({
 
             <div className="flex items-center justify-between px-1 shrink-0">
               <span className="text-[11px] font-black text-mirage-400 tracking-wider">
-                即時預覽
+                預覽
               </span>
               <div className="flex items-center gap-1 bg-mirage-200/70 dark:bg-mirage-900 p-0.5 rounded-full">
                 <button

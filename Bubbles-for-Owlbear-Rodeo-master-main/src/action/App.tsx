@@ -458,9 +458,6 @@ export default function App() {
           <h2 className="text-lg font-black tracking-tight text-mirage-900 dark:text-white">
             選擇你的冒險角色
           </h2>
-          <p className="text-xs font-bold text-mirage-500 dark:text-mirage-400 mt-1">
-            認領後你的角色將始終置頂顯示，並提供升級、專注與危機狀態提醒
-          </p>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 [&::-webkit-scrollbar]:hidden">

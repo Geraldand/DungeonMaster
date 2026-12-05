@@ -1,5 +1,6 @@
 // File: src/characterSheet/InventoryModal.tsx
 import { useState, useEffect, useRef } from "react";
+import { setActiveRollContext } from "./diceLink";
 import OBR from "@owlbear-rodeo/sdk";
 import {
   Cross2Icon,
@@ -134,7 +135,13 @@ export default function InventoryModal({ tokenId }: { tokenId: string }) {
       unsubScene();
     };
   }, [tokenId]);
-
+  // Keep diceLink synced when rolling directly inside the inventory modal
+  useEffect(() => {
+    setActiveRollContext(tokenId, tokenName);
+    return () => {
+      setActiveRollContext(undefined, undefined);
+    };
+  }, [tokenId, tokenName]);
   if (!token) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-mirage-950 text-white text-sm font-bold">

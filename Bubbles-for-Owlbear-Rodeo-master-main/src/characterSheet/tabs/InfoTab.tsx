@@ -974,7 +974,7 @@ export default function InfoTab() {
           {[
             { id: "resources", label: "資源", count: trackers.length + syncedCount },
             { id: "notes", label: "筆記", count: journalCards.length },
-            { id: "survival", label: "生存扮演", count: 0 }
+            { id: "survival", label: "生存", count: 0 }
           ].map(tab => {
             const active = subTab === tab.id;
             return (

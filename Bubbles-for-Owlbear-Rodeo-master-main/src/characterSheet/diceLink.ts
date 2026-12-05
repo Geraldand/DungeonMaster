@@ -5,6 +5,16 @@ export const DICE_COMMAND_ID = "rodeo.owlbear.dice/external-command";
 
 export type RollAdvantageMode = "ADVANTAGE" | "DISADVANTAGE" | null;
 
+let activeRollContext: { tokenId?: string; characterName?: string } = {};
+
+// Track the currently open character sheet so every roll inherits its identity
+export function setActiveRollContext(tokenId?: string, characterName?: string) {
+  activeRollContext = {
+    tokenId: tokenId || undefined,
+    characterName: characterName?.trim() || undefined,
+  };
+}
+
 function generateDiceId() {
   return Math.random().toString(36).substring(2, 9);
 }
@@ -41,6 +51,10 @@ export async function rollDice(
     });
   }
 
+  const resolvedTokenId = tokenId || activeRollContext.tokenId;
+  const resolvedCharName =
+    characterName?.trim() || activeRollContext.characterName;
+
   const rollPayload = {
     dice: diceList,
     bonus: modifier,
@@ -51,8 +65,8 @@ export async function rollDice(
   const commandPayload = {
     id: generateDiceId(),
     roll: rollPayload,
-    tokenId,
-    characterName,
+    tokenId: resolvedTokenId,
+    characterName: resolvedCharName,
   };
 
   await OBR.player.setMetadata({

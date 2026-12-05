@@ -1,5 +1,5 @@
 // File: src/characterSheet/CharacterSheetApp.tsx
-import { rollDice } from "./diceLink";
+import { rollDice, setActiveRollContext } from "./diceLink";
 import { useEffect, useState, useRef, useCallback } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { parseItems } from "@/metadataHelpers/itemMetadataHelpers";
@@ -17,7 +17,7 @@ import {
   ARMOR_CLASS_METADATA_ID,
   LEVEL_METADATA_ID,
 } from "@/metadataHelpers/itemMetadataIds";
-import { NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
+import { getName, NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
 import {
   CampaignSettings,
   DEFAULT_CAMPAIGN_SETTINGS,
@@ -65,17 +65,19 @@ import {
   EyeVisionIcon,
   SpeedBootIcon,
   ResistShieldIcon,
-  VulnerableCrackIcon,
-  ImmunityStarIcon,
   ConditionBanIcon,
   LanguageBubbleIcon,
   FloatingHoverCard,
   ConcentrationIcon,
   DiceD20Icon,
+  JournalBookIcon,
+  getUnifiedSpells,
+  computePreparedSpellLimit,
   saveCompactMetadataArray,
   readShardedMetadataArray,
   upsertCompactMetadataItem,
   removeCompactMetadataItem,
+  
 } from "./SheetComponents";
 import { LightboxOverlay } from "./ImageCropper";
 import { TokenProvider } from "./TokenContext";
@@ -127,28 +129,54 @@ const getMetadataHash = (item: any) => {
 };
 
 const getHealthStatus = (health: number, maxHealth: number) => {
-  if (maxHealth <= 0) return { text: "狀態未知", color: "text-mirage-500 dark:text-mirage-400" };
+  if (maxHealth <= 0) {
+    return {
+      text: "狀態未知",
+      color: "text-mirage-500 dark:text-mirage-400",
+      pillRing: "ring-mirage-300/40 dark:ring-mirage-700/60",
+      isBloodied: false,
+    };
+  }
   const ratio = health / maxHealth;
-  if (ratio >= 1) return { text: "毫髮無傷", color: "text-emerald-500" };
-  if (ratio >= 0.75) return { text: "輕微擦傷", color: "text-lime-500" };
-  if (ratio >= 0.5) return { text: "受傷流血", color: "text-yellow-500" };
-  if (ratio >= 0.25) return { text: "傷痕累累", color: "text-orange-500" };
-  if (ratio > 0) return { text: "垂死邊緣", color: "text-red-500" };
-  return { text: "失去意識", color: "text-mirage-400 dark:text-mirage-600" };
+  if (ratio >= 1) {
+    return {
+      text: "毫髮無傷",
+      color: "text-emerald-600 dark:text-emerald-400",
+      pillRing: "ring-emerald-500/35",
+      isBloodied: false,
+    };
+  }
+  if (ratio > 0.5) {
+    return {
+      text: "輕微擦傷",
+      color: "text-lime-600 dark:text-lime-400",
+      pillRing: "ring-lime-500/35",
+      isBloodied: false,
+    };
+  }
+  if (ratio > 0.25) {
+    return {
+      text: "受傷流血",
+      color: "text-orange-600 dark:text-orange-400",
+      pillRing: "ring-red-500/50",
+      isBloodied: true,
+    };
+  }
+  if (ratio > 0) {
+    return {
+      text: "垂死邊緣",
+      color: "text-red-600 dark:text-red-400",
+      pillRing: "ring-red-500/75",
+      isBloodied: true,
+    };
+  }
+  return {
+    text: "失去意識",
+    color: "text-mirage-500 dark:text-mirage-400",
+    pillRing: "ring-mirage-400/35",
+    isBloodied: false,
+  };
 };
-
-
-const REVEALABLE_INFO_FIELDS: Array<{ id: string; label: string }> = [
-  { id: "ac", label: "護甲 AC" },
-  { id: "speed", label: "移動速度" },
-  { id: "senses", label: "特殊感官" },
-  { id: "resistances", label: "傷害抗性" },
-  { id: "immunities", label: "傷害免疫" },
-  { id: "vulnerabilities", label: "傷害弱點" },
-  { id: "conditionImmunities", label: "狀態免疫" },
-  { id: "languages", label: "語言" },
-];
-
 export default function CharacterSheetApp({
   tokenId,
   role = "GM",
@@ -177,12 +205,11 @@ export default function CharacterSheetApp({
     DEFAULT_CAMPAIGN_SETTINGS
   );
 
-  // Lightbox gallery & DM portrait/lore management state
+  // Lightbox gallery & DM full-page portrait/lore management state
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isEditingPortrait, setIsEditingPortrait] = useState(false);
   const [galleryDraft, setGalleryDraft] = useState<string[]>([]);
   const [loreDraft, setLoreDraft] = useState<string>("");
-  const [customUrlInput, setCustomUrlInput] = useState<string>("");
   const [syncPortraitToGroup, setSyncPortraitToGroup] = useState<boolean>(true);
 
   // Level-up guided modal state
@@ -190,9 +217,6 @@ export default function CharacterSheetApp({
   const [levelUpDie, setLevelUpDie] = useState<string>("d8");
   const [levelUpHpGainInput, setLevelUpHpGainInput] = useState<string>("");
   const [levelUpHealCurrent, setLevelUpHealCurrent] = useState<boolean>(true);
-
-  // Progressive reveal drawer state for GM on readonly tokens
-  const [revealDrawerOpen, setRevealDrawerOpen] = useState(false);
 
   // Concentration check modal state
   const [concModalOpen, setConcModalOpen] = useState(false);
@@ -212,6 +236,14 @@ export default function CharacterSheetApp({
     setSheetToast(msg);
     window.setTimeout(() => setSheetToast((prev) => (prev === msg ? null : prev)), 2200);
   }, []);
+
+  // Keep diceLink synced with the active character sheet
+  useEffect(() => {
+    setActiveRollContext(tokenId, name);
+    return () => {
+      setActiveRollContext(undefined, undefined);
+    };
+  }, [tokenId, name]);
 
   useEffect(() => {
     let isMounted = true;
@@ -241,7 +273,7 @@ export default function CharacterSheetApp({
         const parsed = parseItems(items, currentCompendium)[0];
         setToken(parsed);
         prevHealthRef.current = parsed.health;
-        const currentName = (items[0] as any).text?.plainText || items[0].name || "未命名";
+        const currentName = getName(items[0], true);
         setName(currentName);
 
         lastMetadataRef.current = getMetadataHash(items[0]);
@@ -270,7 +302,7 @@ export default function CharacterSheetApp({
           isMounted &&
           !(updated.metadata && updated.metadata["eu.armindo.embers/is-effect-token"])
         ) {
-          const currentName = (updated as any).text?.plainText || updated.name || "";
+          const currentName = getName(updated, true);
           const newMetadataHash = getMetadataHash(updated);
           if (newMetadataHash !== lastMetadataRef.current || currentName !== lastNameRef.current) {
             lastMetadataRef.current = newMetadataHash;
@@ -630,11 +662,14 @@ export default function CharacterSheetApp({
     : [];
   const portraitLore: string =
     typeof rawMetadata.portraitLore === "string" ? rawMetadata.portraitLore : "";
+  const trimmedLore = portraitLore.trim();
+  const hasRichProfile = Boolean(trimmedLore || portraitGallery.length > 0);
 
   const isReadOnly = role === "PLAYER" && sheetPermission === "readonly";
+  const isGmReadonlyMode = role === "GM" && sheetPermission === "readonly";
+  const isAcRevealed = revealedInfo.includes("ac");
   const profBonus = getProficiencyBonus(token.level);
   const imageUrl = (token.item as any).image?.url;
-  // Fall back to original token avatar when no custom gallery images are configured
   const displayGallery =
     portraitGallery.length > 0 ? portraitGallery : imageUrl ? [imageUrl] : [];
 
@@ -658,26 +693,88 @@ export default function CharacterSheetApp({
   const dexMod = getAbilityModifier(effectiveAbilities.dex);
   const conMod = getAbilityModifier(effectiveAbilities.con);
   const initiativeTotal = dexMod + passiveTotals.initiative;
+  const unifiedSpells = getUnifiedSpells(token.spells || [], rawMetadata.spellbook || []);
+  const spellcastingMod =
+    token.spellcastingAbility !== "none"
+      ? getAbilityModifier(effectiveAbilities[token.spellcastingAbility] || 10)
+      : 0;
+  const maxPreparedSpells = computePreparedSpellLimit(
+    rawMetadata.spellPrepLimit,
+    token.level || 1,
+    spellcastingMod
+  );
+  const preparedLeveledCount = unifiedSpells.filter(
+    (s) => s.level > 0 && (s.preparedState || "prepared") === "prepared"
+  ).length;
+  const maxCantripLimit = Number(rawMetadata.spellPrepLimit?.cantripMax) || 0;
+  const preparedCantripCount = unifiedSpells.filter(
+    (s) => s.level === 0 && (s.preparedState || "prepared") === "prepared"
+  ).length;
+  const isSpellOverLimit =
+    !isReadOnly &&
+    ((maxPreparedSpells > 0 && preparedLeveledCount > maxPreparedSpells) ||
+      (maxCantripLimit > 0 && preparedCantripCount > maxCantripLimit));
   const hasAcModifier = effectiveAC !== baseAC;
 
+  // Compute trait summaries identical to StatsTab for player readonly bar
   const traits: CharacterTraitsConfig = rawMetadata.characterTraits || {};
-  const walkSpeed = Math.max(0, (Number(traits.walkSpeed) || 30) + (passiveTotals.speedBonus || 0));
-  const headerDarkvision = Math.max(
-    Number(traits.darkvision) || 0,
-    passiveTotals.darkvision || 0
+  const baseWalkSpeed = Number(traits.walkSpeed) || 0;
+  const effectiveWalkSpeed =
+    baseWalkSpeed > 0
+      ? Math.max(0, baseWalkSpeed + passiveTotals.speedBonus)
+      : passiveTotals.speedBonus > 0
+      ? Math.max(0, 30 + passiveTotals.speedBonus)
+      : 0;
+
+  const speedEntries: { label: string; detail: string; highlight?: boolean }[] = [];
+  if (baseWalkSpeed > 0 || passiveTotals.speedBonus !== 0) {
+    speedEntries.push({
+      label: "步行速度",
+      detail: `${effectiveWalkSpeed} 呎`,
+      highlight: passiveTotals.speedBonus !== 0,
+    });
+  }
+  passiveTotals.speedSources.forEach((s) => {
+    speedEntries.push({ label: s.label, detail: s.detail, highlight: true });
+  });
+  if (traits.flySpeed) speedEntries.push({ label: "飛行速度", detail: `${traits.flySpeed} 呎` });
+  if (traits.swimSpeed) speedEntries.push({ label: "游泳速度", detail: `${traits.swimSpeed} 呎` });
+  if (traits.climbSpeed) speedEntries.push({ label: "攀爬速度", detail: `${traits.climbSpeed} 呎` });
+  if (traits.burrowSpeed) speedEntries.push({ label: "掘穴速度", detail: `${traits.burrowSpeed} 呎` });
+  if (activeForm?.speedNote) {
+    speedEntries.push({ label: "型態移動", detail: activeForm.speedNote, highlight: true });
+  }
+
+  const headerDarkvision = Math.max(Number(traits.darkvision) || 0, passiveTotals.darkvision || 0);
+  const mergedBlindsight = Math.max(Number(traits.blindsight) || 0, passiveTotals.blindsight || 0);
+  const mergedTremorsense = Math.max(Number(traits.tremorsense) || 0, passiveTotals.tremorsense || 0);
+  const mergedTruesight = Math.max(Number(traits.truesight) || 0, passiveTotals.truesight || 0);
+  const senseEntries: string[] = [];
+  if (mergedBlindsight) senseEntries.push(`盲視 ${mergedBlindsight} 呎`);
+  if (headerDarkvision) senseEntries.push(`黑暗視覺 ${headerDarkvision} 呎`);
+  if (mergedTremorsense) senseEntries.push(`震顫感知 ${mergedTremorsense} 呎`);
+  if (mergedTruesight) senseEntries.push(`真實視覺 ${mergedTruesight} 呎`);
+
+  const allImmunities = Array.from(
+    new Set([...(traits.damageImmunities || []), ...passiveTotals.activeImmunities])
   );
   const allResistances = Array.from(
     new Set([...(traits.damageResistances || []), ...passiveTotals.activeResistances])
   );
-  const allImmunities = Array.from(
-    new Set([...(traits.damageImmunities || []), ...passiveTotals.activeImmunities])
-  );
   const allVulnerabilities = Array.from(
     new Set([...(traits.damageVulnerabilities || []), ...passiveTotals.activeVulnerabilities])
   );
+  const defenseCount =
+    allImmunities.length + allResistances.length + allVulnerabilities.length;
+
   const allCondImmunities = Array.from(
     new Set([...(traits.conditionImmunities || []), ...passiveTotals.activeConditionImmunities])
   );
+  const languageList = (traits.languages || "")
+    .split(/[、,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const proficienciesText = (traits.proficiencies || "").trim();
 
   // Level-up eligibility for both Milestone and XP modes
   const currentLevel = token.level || 1;
@@ -733,7 +830,6 @@ export default function CharacterSheetApp({
     playClickSound();
     setGalleryDraft([...portraitGallery]);
     setLoreDraft(portraitLore);
-    setCustomUrlInput("");
     setIsEditingPortrait(false);
     setIsPreviewOpen(true);
   };
@@ -752,6 +848,18 @@ export default function CharacterSheetApp({
     } catch (e) {
       console.warn("Failed to pick OBR gallery images", e);
     }
+  };
+
+  const handleMoveGalleryImage = (idx: number, delta: -1 | 1) => {
+    playClickSound();
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= galleryDraft.length) return;
+    setGalleryDraft((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
   };
 
   const handleSavePortraitConfig = async () => {
@@ -782,11 +890,13 @@ export default function CharacterSheetApp({
     setIsEditingPortrait(false);
   };
 
-  const handleToggleRevealField = async (fieldId: string) => {
+  // Toggle AC visibility for readonly players directly from the AC card
+  const handleToggleAcReveal = async () => {
+    if (!isGmReadonlyMode) return;
     playClickSound();
-    const nextRevealed = revealedInfo.includes(fieldId)
-      ? revealedInfo.filter((x) => x !== fieldId)
-      : [...revealedInfo, fieldId];
+    const nextRevealed = isAcRevealed
+      ? revealedInfo.filter((x) => x !== "ac")
+      : [...revealedInfo, "ac"];
     await updateTokenData("revealedInfo", nextRevealed);
 
     if (syncGroupId) {
@@ -866,22 +976,211 @@ export default function CharacterSheetApp({
     );
   }
 
-  const showReadonlyAc = isReadOnly && revealedInfo.includes("ac");
-  const readonlyRevealedSpeed = isReadOnly && revealedInfo.includes("speed");
-  const readonlyRevealedSenses = isReadOnly && revealedInfo.includes("senses");
-  const readonlyRevealedRes = isReadOnly && revealedInfo.includes("resistances") && allResistances.length > 0;
-  const readonlyRevealedImm = isReadOnly && revealedInfo.includes("immunities") && allImmunities.length > 0;
-  const readonlyRevealedVul = isReadOnly && revealedInfo.includes("vulnerabilities") && allVulnerabilities.length > 0;
-  const readonlyRevealedCond = isReadOnly && revealedInfo.includes("conditionImmunities") && allCondImmunities.length > 0;
-  const readonlyRevealedLang = isReadOnly && revealedInfo.includes("languages") && Boolean(traits.languages?.trim());
-  const hasAnyReadonlyIntel =
-    readonlyRevealedSpeed ||
-    readonlyRevealedSenses ||
-    readonlyRevealedRes ||
-    readonlyRevealedImm ||
-    readonlyRevealedVul ||
-    readonlyRevealedCond ||
-    readonlyRevealedLang;
+  // Player readonly revealed traits matching StatsTab 5-pill bar
+  const showReadonlyAc = isReadOnly && isAcRevealed;
+  const isRevealedSpeed = revealedInfo.includes("speed");
+  const isRevealedSenses = revealedInfo.includes("senses");
+  const isRevealedDefense =
+    revealedInfo.includes("defense") ||
+    revealedInfo.includes("resistances") ||
+    revealedInfo.includes("immunities") ||
+    revealedInfo.includes("vulnerabilities");
+  const isRevealedCond = revealedInfo.includes("conditionImmunities");
+  const isRevealedLang = revealedInfo.includes("languages");
+
+  const revealedReadonlyPills: React.ReactNode[] = [];
+  if (isReadOnly) {
+    if (isRevealedSpeed) {
+      revealedReadonlyPills.push(
+        <FloatingHoverCard
+          key="ro-speed"
+          className="w-full"
+          cardWidth={220}
+          content={
+            <div className="flex flex-col gap-1">
+              <div className="font-black text-sky-400 border-b border-white/10 pb-1">移動速度</div>
+              {speedEntries.length === 0 ? (
+                <span className="text-gray-400">尚未設定速度</span>
+              ) : (
+                speedEntries.map((s, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className={s.highlight ? "text-[#bb99ff]" : "text-gray-300"}>{s.label}</span>
+                    <span className="text-white font-mono">{s.detail}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          }
+        >
+          <div className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default truncate px-1.5 bg-sky-500/15 text-sky-400 border-sky-400/30">
+            <SpeedBootIcon className="size-3 shrink-0" />
+            <span className="truncate">{effectiveWalkSpeed > 0 ? `${effectiveWalkSpeed}呎` : "速度"}</span>
+          </div>
+        </FloatingHoverCard>
+      );
+    }
+
+    if (isRevealedSenses) {
+      revealedReadonlyPills.push(
+        <FloatingHoverCard
+          key="ro-senses"
+          className="w-full"
+          cardWidth={220}
+          content={
+            <div className="flex flex-col gap-1">
+              <div className="font-black text-indigo-400 border-b border-white/10 pb-1">特殊感官</div>
+              {senseEntries.length === 0 ? (
+                <span className="text-gray-400">一般視覺</span>
+              ) : (
+                senseEntries.map((s, i) => (
+                  <div key={i} className="font-bold text-gray-100">{s}</div>
+                ))
+              )}
+            </div>
+          }
+        >
+          <div className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1.5 bg-indigo-500/15 text-indigo-400 border-indigo-400/30">
+            <EyeVisionIcon className="size-3 shrink-0" />
+            <span>{senseEntries.length > 0 ? senseEntries.length : "感官"}</span>
+          </div>
+        </FloatingHoverCard>
+      );
+    }
+
+    if (isRevealedDefense) {
+      revealedReadonlyPills.push(
+        <FloatingHoverCard
+          key="ro-defense"
+          className="w-full"
+          cardWidth={240}
+          content={
+            <div className="flex flex-col gap-2">
+              <div className="font-black text-amber-400 border-b border-white/10 pb-1">傷害防禦與弱點</div>
+              {defenseCount === 0 ? (
+                <span className="text-gray-400">無特殊傷害抗性或免疫</span>
+              ) : (
+                <>
+                  {allImmunities.length > 0 && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-black text-cyan-300">傷害免疫</span>
+                      <div className="flex flex-wrap gap-1">
+                        {allImmunities.map((k) => (
+                          <span key={k} className="px-2 py-0.2 rounded-full bg-cyan-500/20 text-cyan-200 text-[11px] font-bold">
+                            {DAMAGE_TYPES[k] || k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {allResistances.length > 0 && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-black text-amber-300">傷害抗性</span>
+                      <div className="flex flex-wrap gap-1">
+                        {allResistances.map((k) => (
+                          <span key={k} className="px-2 py-0.2 rounded-full bg-amber-500/20 text-amber-200 text-[11px] font-bold">
+                            {DAMAGE_TYPES[k] || k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {allVulnerabilities.length > 0 && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[10px] font-black text-rose-300">傷害易傷</span>
+                      <div className="flex flex-wrap gap-1">
+                        {allVulnerabilities.map((k) => (
+                          <span key={k} className="px-2 py-0.2 rounded-full bg-rose-500/20 text-rose-200 text-[11px] font-bold">
+                            {DAMAGE_TYPES[k] || k}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          }
+        >
+          <div className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1.5 bg-amber-500/15 text-amber-400 border-amber-400/30">
+            <ResistShieldIcon className="size-3 shrink-0" />
+            <span>{defenseCount > 0 ? defenseCount : "抗性"}</span>
+          </div>
+        </FloatingHoverCard>
+      );
+    }
+
+    if (isRevealedCond) {
+      revealedReadonlyPills.push(
+        <FloatingHoverCard
+          key="ro-cond"
+          className="w-full"
+          cardWidth={220}
+          content={
+            <div className="flex flex-col gap-1.5">
+              <div className="font-black text-rose-400 border-b border-white/10 pb-1">狀態免疫</div>
+              {allCondImmunities.length === 0 ? (
+                <span className="text-gray-400">無狀態免疫</span>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {allCondImmunities.map((cid) => (
+                    <span key={cid} className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 text-[11px] font-bold">
+                      {CONDITIONS_2024[cid] || cid}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          }
+        >
+          <div className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1.5 bg-rose-500/15 text-rose-400 border-rose-400/30">
+            <ConditionBanIcon className="size-3 shrink-0" />
+            <span>{allCondImmunities.length > 0 ? allCondImmunities.length : "免疫"}</span>
+          </div>
+        </FloatingHoverCard>
+      );
+    }
+
+    if (isRevealedLang) {
+      revealedReadonlyPills.push(
+        <FloatingHoverCard
+          key="ro-lang"
+          className="w-full"
+          cardWidth={240}
+          content={
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1">
+                <div className="font-black text-emerald-400 border-b border-white/10 pb-1">精通語言</div>
+                {languageList.length === 0 ? (
+                  <span className="text-gray-400">尚未設定語言</span>
+                ) : (
+                  <div className="flex flex-wrap gap-1">
+                    {languageList.map((lang, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 text-[11px] font-bold">
+                        {lang}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {proficienciesText && (
+                <div className="flex flex-col gap-0.5 border-t border-white/10 pt-1.5">
+                  <span className="text-[10px] font-black text-sky-300">裝備與工具熟練</span>
+                  <p className="text-[11px] text-gray-200 leading-relaxed whitespace-pre-wrap">
+                    {proficienciesText}
+                  </p>
+                </div>
+              )}
+            </div>
+          }
+        >
+          <div className="w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1.5 bg-emerald-500/15 text-emerald-400 border-emerald-400/30">
+            <LanguageBubbleIcon className="size-3 shrink-0" />
+            <span>{languageList.length > 0 ? languageList.length : "語言"}</span>
+          </div>
+        </FloatingHoverCard>
+      );
+    }
+  }
 
   const stateValue = {
     token,
@@ -907,6 +1206,7 @@ export default function CharacterSheetApp({
   };
 
   const nextProfBonus = getProficiencyBonus(Math.min(20, currentLevel + 1));
+  const healthStatus = getHealthStatus(token.health, token.maxHealth);
   const isAsiLevel = [4, 8, 12, 16, 19].includes(currentLevel + 1);
 
   return (
@@ -926,21 +1226,30 @@ export default function CharacterSheetApp({
                   <img
                     src={imageUrl}
                     onClick={openPortraitLightbox}
-                    className="w-11 h-11 rounded-full object-cover border-2 border-mirage-100 dark:border-mirage-800 shadow-sm cursor-pointer hover:opacity-85 hover:border-[#bb99ff] transition-all"
-                    title="點擊檢視角色美術圖與背景"
+                    className={cn(
+                      "w-11 h-11 rounded-full object-cover shadow-sm cursor-pointer transition-all hover:scale-105",
+                      hasRichProfile
+                        ? "border-2 border-[#bb99ff] ring-2 ring-[#bb99ff]/30 shadow-[0_0_12px_rgba(187,153,255,0.35)]"
+                        : "border-2 border-mirage-100 dark:border-mirage-800 hover:border-[#bb99ff]"
+                    )}
+                    title="點擊檢視立繪與角色背景"
                   />
                 ) : (
                   <div
-                    onClick={role === "GM" ? openPortraitLightbox : undefined}
+                    onClick={role === "GM" || hasRichProfile ? openPortraitLightbox : undefined}
                     className={cn(
                       "w-11 h-11 rounded-full bg-mirage-100 dark:bg-mirage-800 flex items-center justify-center shadow-sm",
-                      role === "GM" && "cursor-pointer hover:border hover:border-[#bb99ff]"
+                      (role === "GM" || hasRichProfile) && "cursor-pointer hover:border hover:border-[#bb99ff]"
                     )}
                   />
                 )}
-                {portraitGallery.length > 1 && (
-                  <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 px-1.5 py-0.2 rounded-full bg-[#2d3143] text-[#bb99ff] border border-white/15 text-[9px] font-mono font-black">
-                    {portraitGallery.length}
+                {hasRichProfile && (
+                  <span
+                    onClick={openPortraitLightbox}
+                    title="檢視角色立繪與背景檔案"
+                    className="cursor-pointer absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#bb99ff] text-slate-950 border border-mirage-900 flex items-center justify-center shadow-sm"
+                  >
+                    <ImageIcon className="size-2.5" />
                   </span>
                 )}
               </div>
@@ -963,7 +1272,7 @@ export default function CharacterSheetApp({
                   )}
                   {role === "GM" && syncGroupId && (
                     <span
-                      title="此角色已綁定同型群組，切換動作開關與情報揭露將自動同步"
+                      title="此角色已綁定同型群組，動作顯隱與公開情報將自動同步"
                       className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/35 text-[9px] font-black shrink-0"
                     >
                       <Link2Icon className="size-2.5" />
@@ -980,15 +1289,9 @@ export default function CharacterSheetApp({
                     className="w-9 h-5 text-center text-xs font-bold bg-mirage-100 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-mirage-300"
                   />
 
-                  <span className="ml-0.5 text-primary dark:text-primary-dark">
+                  <span className="ml-0.5 text-primary dark:text-primary-dark whitespace-nowrap">
                     熟練 +{profBonus}
                   </span>
-                  {headerDarkvision > 0 && (!isReadOnly || readonlyRevealedSenses) && (
-                    <span className="inline-flex items-center gap-0.5 ml-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-400 text-[10px] font-black">
-                      <EyeVisionIcon className="size-3" />
-                      <span>{headerDarkvision} 呎</span>
-                    </span>
-                  )}
                 </div>
               </div>
             </div>
@@ -1000,7 +1303,7 @@ export default function CharacterSheetApp({
                   content={
                     <div className="flex flex-col gap-1">
                       <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
-                        <span>先攻組成明細</span>
+                        <span>先攻組成</span>
                         <span>{formatModifier(initiativeTotal)}</span>
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-bold">
@@ -1028,13 +1331,13 @@ export default function CharacterSheetApp({
                     onClick={() => {
                       playClickSound();
                       rollDice(
-  "1d20",
-  initiativeTotal,
-  "先攻檢定",
-  tokenId,
-  passiveTotals.advantageTargets.initiative ? "ADVANTAGE" : null,
-  name
-);
+                        "1d20",
+                        initiativeTotal,
+                        "先攻檢定",
+                        tokenId,
+                        passiveTotals.advantageTargets.initiative ? "ADVANTAGE" : null,
+                        name
+                      );
                     }}
                     className="h-7 rounded-full px-2.5 font-bold text-xs shadow-sm bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-mirage-700 dark:text-mirage-300 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors flex items-center gap-1"
                   >
@@ -1054,26 +1357,6 @@ export default function CharacterSheetApp({
                     )}
                   </Button>
                 </FloatingHoverCard>
-              )}
-
-              {role === "GM" && sheetPermission === "readonly" && (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  onClick={() => {
-                    playClickSound();
-                    setRevealDrawerOpen((p) => !p);
-                  }}
-                  className={cn(
-                    "h-7 w-7 rounded-full shadow-sm border transition-colors",
-                    revealDrawerOpen || revealedInfo.length > 0
-                      ? "bg-amber-500/20 text-amber-400 border-amber-400/40"
-                      : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800"
-                  )}
-                  title="設定唯讀玩家可見情報"
-                >
-                  <EyeVisionIcon className="size-3.5" />
-                </Button>
               )}
 
               {role === "GM" && (
@@ -1175,64 +1458,47 @@ export default function CharacterSheetApp({
             </div>
           </div>
 
-          {/* GM Progressive Info Reveal Drawer for Readonly Tokens */}
-          {role === "GM" && sheetPermission === "readonly" && revealDrawerOpen && (
-            <div className="mb-3 p-2.5 rounded-2xl bg-amber-500/10 border border-amber-400/35 flex flex-col gap-2 animate-in fade-in">
-              <div className="flex items-center justify-between text-[11px] font-black text-amber-500 dark:text-amber-300 px-0.5">
-                <span>
-                  漸進式情報揭露{syncGroupId ? "・自動同步同群組" : ""}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setRevealDrawerOpen(false)}
-                  className="text-mirage-400 hover:text-white outline-none"
-                >
-                  <Cross2Icon className="size-3.5" />
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {REVEALABLE_INFO_FIELDS.map((field) => {
-                  const active = revealedInfo.includes(field.id);
-                  return (
-                    <button
-                      key={field.id}
-                      type="button"
-                      onClick={() => handleToggleRevealField(field.id)}
-                      className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black border transition-all outline-none",
-                        active
-                          ? "bg-amber-400 text-slate-950 border-amber-300"
-                          : "bg-white/70 dark:bg-mirage-950/70 text-mirage-500 dark:text-mirage-400 border-mirage-200 dark:border-mirage-800"
-                      )}
-                    >
-                      {active ? <EyeOpenIcon className="size-3" /> : <EyeClosedIcon className="size-3" />}
-                      <span>{field.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <div
             className={cn(
               "grid gap-2",
-              isReadOnly && !showReadonlyAc ? "grid-cols-2 max-w-[240px] mx-auto" : "grid-cols-3"
+              isReadOnly && !showReadonlyAc ? "grid-cols-2" : "grid-cols-3"
             )}
           >
-            <div className="flex flex-col items-center bg-red-50/70 dark:bg-red-950/30 border border-red-100 dark:border-red-900/50 rounded-2xl py-1 px-2">
-              <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5">
-                生命值 HP
+            <div
+              className={cn(
+                "flex flex-col items-center border rounded-2xl py-1 px-2 transition-all",
+                healthStatus.isBloodied
+                  ? "bg-red-100/80 dark:bg-red-950/60 border-red-500/75 dark:border-red-500/70 shadow-[0_0_12px_rgba(239,68,68,0.28)]"
+                  : "bg-red-50/70 dark:bg-red-950/30 border-red-100 dark:border-red-900/50"
+              )}
+            >
+              <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5 inline-flex items-center gap-1">
+                <span>生命值 HP</span>
+                {healthStatus.isBloodied && (
+                  <span className="px-1.5 rounded-full bg-red-500/20 text-red-600 dark:text-red-300 text-[9px] font-black animate-pulse">
+                    流血
+                  </span>
+                )}
               </span>
               <div className="flex items-center gap-1 w-full justify-center">
                 {isReadOnly ? (
                   <span
                     className={cn(
-                      "text-[13px] font-black py-1 tracking-widest",
-                      getHealthStatus(token.health, token.maxHealth).color
+                      "h-6 px-2.5 rounded-full bg-white dark:bg-mirage-950 shadow-sm ring-1 inline-flex items-center justify-center gap-1 text-[12px] font-black tracking-wide whitespace-nowrap",
+                      healthStatus.color,
+                      healthStatus.pillRing
                     )}
                   >
-                    {getHealthStatus(token.health, token.maxHealth).text}
+                    {healthStatus.isBloodied && (
+                      <svg
+                        viewBox="0 0 12 16"
+                        className="w-2.5 h-3 fill-red-500 shrink-0 animate-pulse"
+                        aria-hidden="true"
+                      >
+                        <path d="M6 0.5C6 0.5 1 6.2 1 10.2C1 13.1 3.2 15.5 6 15.5C8.8 15.5 11 13.1 11 10.2C11 6.2 6 0.5 6 0.5Z" />
+                      </svg>
+                    )}
+                    <span>{healthStatus.text}</span>
                   </span>
                 ) : (
                   <>
@@ -1260,7 +1526,7 @@ export default function CharacterSheetApp({
               content={
                 <div className="flex flex-col gap-1">
                   <div className="font-black text-emerald-400 border-b border-white/10 pb-1 mb-0.5 flex items-center justify-between">
-                    <span>臨時生命明細</span>
+                    <span>臨時生命</span>
                     <span>{token.tempHealth}</span>
                   </div>
                   {tempHpBreakdown.map((item, idx) => (
@@ -1297,11 +1563,11 @@ export default function CharacterSheetApp({
             {(!isReadOnly || showReadonlyAc) && (
               <FloatingHoverCard
                 className="w-full block"
-                cardWidth={210}
+                cardWidth={215}
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 mb-0.5 flex items-center justify-between">
-                      <span>護甲組成明細</span>
+                      <span>護甲組成</span>
                       <span>{effectiveAC}</span>
                     </div>
                     {isReadOnly ? (
@@ -1319,15 +1585,42 @@ export default function CharacterSheetApp({
                         </div>
                       ))
                     )}
+                    {isGmReadonlyMode && (
+                      <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                        {isAcRevealed
+                          ? "已對唯讀玩家公開，點擊卡片可隱藏"
+                          : "對唯讀玩家隱藏中，點擊卡片即可公開"}
+                      </div>
+                    )}
                   </div>
                 }
               >
-                <div className="w-full flex flex-col items-center bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 rounded-2xl py-1 px-2">
-                  <span className="text-[10px] font-bold text-blue-600 dark:text-blue-300 mb-0.5">
+                <div
+                  onClick={(e) => {
+                    if (!isGmReadonlyMode) return;
+                    if ((e.target as HTMLElement).tagName === "INPUT") return;
+                    handleToggleAcReveal();
+                  }}
+                  className={cn(
+                    "w-full flex flex-col items-center border rounded-2xl py-1 px-2 transition-colors",
+                    isGmReadonlyMode && "cursor-pointer",
+                    isGmReadonlyMode && !isAcRevealed
+                      ? "bg-mirage-100/70 dark:bg-mirage-950/70 border-mirage-200 dark:border-mirage-800 opacity-65 hover:opacity-95"
+                      : "bg-blue-50/70 dark:bg-blue-950/30 border-blue-100 dark:border-blue-900/50"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "text-[10px] font-bold mb-0.5",
+                      isGmReadonlyMode && !isAcRevealed
+                        ? "text-mirage-400"
+                        : "text-blue-600 dark:text-blue-300"
+                    )}
+                  >
                     護甲 AC
                   </span>
                   {isReadOnly ? (
-                    <span className="h-6 flex items-center justify-center text-sm font-black text-blue-500 dark:text-blue-300">
+                    <span className="h-6 min-w-[2.5rem] px-2.5 rounded-full bg-white dark:bg-mirage-950 shadow-sm ring-1 ring-blue-500/25 flex items-center justify-center text-xs font-black text-blue-600 dark:text-blue-300">
                       {effectiveAC}
                     </span>
                   ) : (
@@ -1401,106 +1694,62 @@ export default function CharacterSheetApp({
           )}
         </div>
 
-        {/* Main Content: Progressive Intel Card for Readonly Players, or Full 5-Tab Sheet */}
+        {/* Main Content: Streamlined Player Readonly Intel View, or Full 5-Tab Sheet */}
         {isReadOnly ? (
-          <div className="w-full flex flex-col mt-3 px-3 gap-3">
-            {hasAnyReadonlyIntel && (
-              <div className="p-3 rounded-2xl bg-white dark:bg-mirage-900/70 border border-mirage-200 dark:border-mirage-800 shadow-sm flex flex-col gap-2">
-                <span className="text-[11px] font-black text-[#bb99ff]">已掌握情報</span>
-                <div className="flex flex-wrap gap-1.5 text-[11px] font-black">
-                  {readonlyRevealedSpeed && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-400/30">
-                      <SpeedBootIcon />
-                      <span>
-                        步行 {walkSpeed} 呎
-                        {traits.flySpeed ? `・飛行 ${traits.flySpeed}` : ""}
-                        {traits.swimSpeed ? `・游泳 ${traits.swimSpeed}` : ""}
-                        {traits.climbSpeed ? `・攀爬 ${traits.climbSpeed}` : ""}
-                      </span>
-                    </span>
-                  )}
-
-                  {readonlyRevealedSenses && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
-                      <EyeVisionIcon />
-                      <span>
-                        {[
-                          headerDarkvision > 0 ? `黑暗視覺 ${headerDarkvision} 呎` : "",
-                          Math.max(Number(traits.blindsight) || 0, passiveTotals.blindsight) > 0
-                            ? `盲視 ${Math.max(Number(traits.blindsight) || 0, passiveTotals.blindsight)} 呎`
-                            : "",
-                          Math.max(Number(traits.tremorsense) || 0, passiveTotals.tremorsense) > 0
-                            ? `震顫感知 ${Math.max(Number(traits.tremorsense) || 0, passiveTotals.tremorsense)} 呎`
-                            : "",
-                          Math.max(Number(traits.truesight) || 0, passiveTotals.truesight) > 0
-                            ? `真實視覺 ${Math.max(Number(traits.truesight) || 0, passiveTotals.truesight)} 呎`
-                            : "",
-                        ]
-                          .filter(Boolean)
-                          .join("、") || "一般視覺"}
-                      </span>
-                    </span>
-                  )}
-
-                  {readonlyRevealedRes &&
-                    allResistances.map((r) => (
-                      <span
-                        key={`res-${r}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30"
-                      >
-                        <ResistShieldIcon />
-                        <span>抗性：{DAMAGE_TYPES[r] || r}</span>
-                      </span>
-                    ))}
-
-                  {readonlyRevealedImm &&
-                    allImmunities.map((im) => (
-                      <span
-                        key={`imm-${im}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/30"
-                      >
-                        <ImmunityStarIcon />
-                        <span>免疫：{DAMAGE_TYPES[im] || im}</span>
-                      </span>
-                    ))}
-
-                  {readonlyRevealedVul &&
-                    allVulnerabilities.map((v) => (
-                      <span
-                        key={`vul-${v}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/30"
-                      >
-                        <VulnerableCrackIcon />
-                        <span>弱點：{DAMAGE_TYPES[v] || v}</span>
-                      </span>
-                    ))}
-
-                  {readonlyRevealedCond &&
-                    allCondImmunities.map((ci) => (
-                      <span
-                        key={`ci-${ci}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-400/30"
-                      >
-                        <ConditionBanIcon />
-                        <span>免疫狀態：{CONDITIONS_2024[ci] || ci}</span>
-                      </span>
-                    ))}
-
-                  {readonlyRevealedLang && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
-                      <LanguageBubbleIcon />
-                      <span>{traits.languages}</span>
-                    </span>
+          <div className="w-full flex flex-col mt-3 px-3 gap-2.5">
+            {/* Inviting Lore & Artwork Entry Card for Players */}
+            {hasRichProfile && (
+              <button
+                type="button"
+                onClick={openPortraitLightbox}
+                className="group w-full text-left p-3 rounded-2xl bg-white dark:bg-mirage-900/70 border border-[#bb99ff]/35 hover:border-[#bb99ff] shadow-sm transition-all flex items-center gap-3 outline-none"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#bb99ff]/15 text-[#bb99ff] flex items-center justify-center shrink-0 group-hover:bg-[#bb99ff] group-hover:text-slate-950 transition-colors">
+                  {trimmedLore ? (
+                    <JournalBookIcon className="size-4" />
+                  ) : (
+                    <ImageIcon className="size-4" />
                   )}
                 </div>
+                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-[#bb99ff]">
+                      {trimmedLore ? "背景" : "美術圖"}
+                    </span>
+                    <span className="text-[10px] font-bold text-mirage-400 group-hover:text-[#bb99ff] transition-colors shrink-0">
+                      點擊展開
+                    </span>
+                  </div>
+                  {trimmedLore ? (
+                    <p className="text-xs text-mirage-600 dark:text-mirage-300 line-clamp-2 leading-relaxed break-words">
+                      {trimmedLore}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-mirage-500 dark:text-mirage-400">
+                      共收錄 {portraitGallery.length} 張立繪，點擊頭像或此處細覽
+                    </p>
+                  )}
+                </div>
+              </button>
+            )}
+
+            {/* Revealed Traits Bar matching StatsTab 5-pill design */}
+            {revealedReadonlyPills.length > 0 && (
+              <div
+                style={{
+                  gridTemplateColumns: `repeat(${revealedReadonlyPills.length}, minmax(0, 1fr))`,
+                }}
+                className="grid gap-1.5 px-2 py-1.5 rounded-full bg-white dark:bg-mirage-900/60 border border-mirage-200/70 dark:border-mirage-800/60 shadow-sm"
+              >
+                {revealedReadonlyPills}
               </div>
             )}
 
-            <div className="flex items-center justify-between w-full">
-              <div className="text-sm font-black text-mirage-700 dark:text-mirage-300 pl-2">
+            <div className="flex items-center justify-between w-full pt-0.5">
+              <div className="text-xs font-black text-mirage-500 dark:text-mirage-400 pl-1.5">
                 已知動作與特性
               </div>
-              <div className="ml-2 flex items-center gap-0.5 bg-white dark:bg-mirage-900 rounded-full p-1 h-10 shrink-0 border border-mirage-200 dark:border-mirage-800 shadow-sm">
+              <div className="flex items-center gap-0.5 bg-white dark:bg-mirage-900 rounded-full p-0.5 h-8 shrink-0 border border-mirage-200 dark:border-mirage-800 shadow-sm">
                 <button
                   onClick={() => {
                     playClickSound();
@@ -1509,12 +1758,12 @@ export default function CharacterSheetApp({
                   className={cn(
                     "p-1.5 rounded-full transition-all outline-none",
                     viewMode === "list"
-                      ? "bg-mirage-100 dark:bg-mirage-800 text-primary"
+                      ? "bg-[#bb99ff] text-mirage-900 shadow-sm"
                       : "text-mirage-400 hover:text-mirage-600"
                   )}
                   title="條列檢視"
                 >
-                  <ListBulletIcon className="size-4" />
+                  <ListBulletIcon className="size-3.5" />
                 </button>
                 <button
                   onClick={() => {
@@ -1524,12 +1773,12 @@ export default function CharacterSheetApp({
                   className={cn(
                     "p-1.5 rounded-full transition-all outline-none",
                     viewMode === "grid"
-                      ? "bg-mirage-100 dark:bg-mirage-800 text-primary"
+                      ? "bg-[#bb99ff] text-mirage-900 shadow-sm"
                       : "text-mirage-400 hover:text-mirage-600"
                   )}
                   title="網格檢視"
                 >
-                  <GridIcon className="size-4" />
+                  <GridIcon className="size-3.5" />
                 </button>
               </div>
             </div>
@@ -1555,10 +1804,16 @@ export default function CharacterSheetApp({
                 </TabsTrigger>
                 <TabsTrigger
                   value="spells"
-                  className="text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
+                  className="relative text-[11px] sm:text-xs font-bold h-full rounded-full data-[state=active]:bg-[#bb99ff] data-[state=active]:text-mirage-900 shadow-none transition-colors px-1"
                   onClick={playClickSound}
                 >
                   法術
+                  {isSpellOverLimit && (
+                    <span
+                      title="記憶法術超出上限"
+                      className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-mirage-900 animate-pulse"
+                    />
+                  )}
                 </TabsTrigger>
                 <TabsTrigger
                   value="inventory"
@@ -1627,11 +1882,11 @@ export default function CharacterSheetApp({
           </Tabs>
         )}
 
-        {/* Full-artwork multi-image gallery lightbox with lore and DM management */}
+        {/* Full-artwork lightbox with visual-novel lore box and full-page DM editor */}
         <LightboxOverlay
           open={isPreviewOpen}
           src={imageUrl || null}
-          images={isEditingPortrait && galleryDraft.length > 0 ? galleryDraft : displayGallery}
+          images={displayGallery}
           title={name}
           description={isEditingPortrait ? undefined : portraitLore}
           onClose={() => {
@@ -1655,109 +1910,121 @@ export default function CharacterSheetApp({
                 )}
               >
                 <ImageIcon className="size-3.5" />
-                <span>{isEditingPortrait ? "結束設定" : "設定圖片與背景"}</span>
+                <span>{isEditingPortrait ? "返回預覽" : "編輯"}</span>
               </button>
             ) : undefined
           }
-          footerExtra={
+          customBody={
             role === "GM" && isEditingPortrait ? (
-              <div className="rounded-2xl bg-[#1e2235] border border-white/15 p-3.5 flex flex-col gap-3 text-white">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-black text-[#bb99ff]">
-                    角色展示圖片清單，留空則顯示原版頭像
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handlePickGalleryImages}
-                      className="h-7 px-3 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black flex items-center gap-1 hover:opacity-90 outline-none"
-                    >
-                      <PlusIcon className="size-3.5" />
-                      <span>從圖庫選圖</span>
-                    </button>
-                    {imageUrl && !galleryDraft.includes(imageUrl) && (
+              <div className="flex-1 min-h-0 flex flex-col bg-[#1a1e2e] text-white p-4 gap-3.5 overflow-hidden">
+                {/* Image Management Row (OBR Asset Picker Only) */}
+                <div className="shrink-0 flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[#23283d] border border-white/10">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex flex-col">
+                      <span className="text-xs font-black text-[#bb99ff]">
+                        角色展示圖片清單
+                      </span>
+                      <span className="text-[11px] text-gray-400">
+                        留空時預設顯示原版棋子頭像，可多選切換
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          playClickSound();
-                          setGalleryDraft((prev) => [...prev, imageUrl]);
-                        }}
-                        className="h-7 px-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-200 outline-none"
+                        onClick={handlePickGalleryImages}
+                        className="h-8 px-3.5 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black flex items-center gap-1 hover:opacity-90 outline-none"
                       >
-                        加入原頭像
+                        <PlusIcon className="size-3.5" />
+                        <span>從圖庫選圖</span>
                       </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={customUrlInput}
-                    onChange={(e) => setCustomUrlInput(e.target.value)}
-                    placeholder="或貼上外部圖片網址後按加入..."
-                    className="flex-1 min-w-0 h-8 rounded-full bg-black/40 border border-white/15 px-3 text-xs font-bold text-white outline-none focus:border-[#bb99ff]"
-                  />
-                  <button
-                    type="button"
-                    disabled={!customUrlInput.trim()}
-                    onClick={() => {
-                      playClickSound();
-                      const u = customUrlInput.trim();
-                      if (u) {
-                        setGalleryDraft((prev) => (prev.includes(u) ? prev : [...prev, u]));
-                        setCustomUrlInput("");
-                      }
-                    }}
-                    className="h-8 px-3 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-35 text-xs font-bold outline-none"
-                  >
-                    加入網址
-                  </button>
-                </div>
-
-                {galleryDraft.length > 0 && (
-                  <div className="flex items-center gap-2 overflow-x-auto py-1">
-                    {galleryDraft.map((url, idx) => (
-                      <div
-                        key={`${url}-${idx}`}
-                        className="relative w-14 h-14 rounded-xl overflow-hidden border border-white/20 shrink-0 group"
-                      >
-                        <img
-                          src={url}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          draggable={false}
-                        />
+                      {imageUrl && !galleryDraft.includes(imageUrl) && (
                         <button
                           type="button"
                           onClick={() => {
                             playClickSound();
-                            setGalleryDraft((prev) => prev.filter((_, i) => i !== idx));
+                            setGalleryDraft((prev) => [...prev, imageUrl]);
                           }}
-                          title="移除圖片"
-                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/75 hover:bg-rose-500 text-white flex items-center justify-center outline-none"
+                          className="h-8 px-3 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-200 outline-none"
                         >
-                          <TrashIcon className="size-3" />
+                          加入原頭像
                         </button>
-                      </div>
-                    ))}
+                      )}
+                    </div>
                   </div>
-                )}
 
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11px] font-bold text-gray-300">
-                    角色外觀與背景故事，開啟圖片後於下方呈現
-                  </span>
+                  {galleryDraft.length > 0 && (
+                    <div className="flex items-center gap-2.5 overflow-x-auto pb-1 editor-scrollbar">
+                      {galleryDraft.map((url, idx) => (
+                        <div
+                          key={`${url}-${idx}`}
+                          className="relative w-20 h-20 rounded-xl overflow-hidden border border-white/20 shrink-0 bg-black/40 group"
+                        >
+                          <img
+                            src={url}
+                            alt=""
+                            className="w-full h-full object-cover"
+                            draggable={false}
+                          />
+                          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-black/75 px-1 py-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveGalleryImage(idx, -1)}
+                              title="往前移"
+                              className="p-0.5 text-gray-200 hover:text-[#bb99ff] disabled:opacity-25 outline-none"
+                            >
+                              <ChevronLeftIcon className="size-3.5" />
+                            </button>
+                            <span className="text-[10px] font-mono font-bold text-gray-300">
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={idx === galleryDraft.length - 1}
+                              onClick={() => handleMoveGalleryImage(idx, 1)}
+                              title="往後移"
+                              className="p-0.5 text-gray-200 hover:text-[#bb99ff] disabled:opacity-25 outline-none"
+                            >
+                              <ChevronRightIcon className="size-3.5" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setGalleryDraft((prev) => prev.filter((_, i) => i !== idx));
+                            }}
+                            title="移除圖片"
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 hover:bg-rose-500 text-white flex items-center justify-center outline-none"
+                          >
+                            <TrashIcon className="size-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Full-height Lore Text Editor */}
+                <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs font-black text-gray-200">
+                      角色外觀與背景故事
+                    </span>
+                    <span className="text-[11px] font-mono text-gray-400">
+                      {loreDraft.length} 字
+                    </span>
+                  </div>
                   <textarea
                     value={loreDraft}
                     onChange={(e) => setLoreDraft(e.target.value)}
-                    rows={3}
-                    placeholder="輸入角色的背景故事、外貌特徵或人物小傳..."
-                    className="w-full rounded-xl bg-black/40 border border-white/15 p-2.5 text-xs text-gray-100 outline-none resize-none focus:border-[#bb99ff] leading-relaxed select-text"
+                    placeholder="輸入角色的外觀描寫、背景故事或傳聞，玩家點擊頭像後將於畫面下方呈現..."
+                    className="flex-1 min-h-0 w-full rounded-2xl bg-[#23283d] border border-white/15 p-3.5 text-sm text-gray-100 outline-none resize-none focus:border-[#bb99ff] leading-relaxed editor-scrollbar select-text"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                {/* Bottom Action Row */}
+                <div className="shrink-0 flex items-center justify-between gap-2 pt-1 border-t border-white/10">
                   {syncGroupId ? (
                     <label className="flex items-center gap-2 text-xs font-bold text-violet-300 cursor-pointer">
                       <Checkbox
@@ -1773,14 +2040,14 @@ export default function CharacterSheetApp({
                     <button
                       type="button"
                       onClick={() => setIsEditingPortrait(false)}
-                      className="h-8 px-4 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-300 outline-none"
+                      className="h-9 px-4 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-300 outline-none"
                     >
                       取消
                     </button>
                     <button
                       type="button"
                       onClick={handleSavePortraitConfig}
-                      className="h-8 px-5 rounded-full bg-[#bb99ff] hover:opacity-90 text-slate-950 text-xs font-black flex items-center gap-1 outline-none"
+                      className="h-9 px-6 rounded-full bg-[#bb99ff] hover:opacity-90 text-slate-950 text-xs font-black flex items-center gap-1 outline-none"
                     >
                       <CheckIcon className="size-3.5" />
                       <span>儲存設定</span>
@@ -1847,7 +2114,7 @@ export default function CharacterSheetApp({
                   type="button"
                   onClick={() => {
                     playClickSound();
-                    rollDice(`1${levelUpDie}`, conMod, "升級生命值", tokenId);
+                    rollDice(`1${levelUpDie}`, conMod, "升級生命值", tokenId, null, name);
                   }}
                   className="w-full h-9 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-500 dark:text-emerald-300 border border-emerald-400/35 text-xs font-black flex items-center justify-center gap-1.5 transition-colors outline-none"
                 >
@@ -1974,7 +2241,7 @@ export default function CharacterSheetApp({
                   type="button"
                   onClick={() => {
                     playClickSound();
-                    rollDice("1d20", concConSave, `維持專注 DC ${computedConcDc}`, tokenId);
+                    rollDice("1d20", concConSave, `維持專注 DC ${computedConcDc}`, tokenId, null, name);
                   }}
                   className="w-full h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all outline-none shadow-sm"
                 >

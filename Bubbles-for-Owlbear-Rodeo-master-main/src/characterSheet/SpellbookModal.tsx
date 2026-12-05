@@ -174,7 +174,11 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
   const isAtLimit = maxPrepared > 0 && preparedCount >= maxPrepared;
   const isCantripAtLimit = maxCantrips > 0 && preparedCantripCount >= maxCantrips;
   const progressPct = maxPrepared > 0 ? Math.min(100, (preparedCount / maxPrepared) * 100) : 0;
-
+  const leveledExcess = maxPrepared > 0 ? Math.max(0, preparedCount - maxPrepared) : 0;
+  const cantripExcess = maxCantrips > 0 ? Math.max(0, preparedCantripCount - maxCantrips) : 0;
+  const isOverPrepared = leveledExcess > 0;
+  const isOverCantrip = cantripExcess > 0;
+  const isAnyOverLimit = isOverPrepared || isOverCantrip;
   // Include all levels present across the spellbook so per-level export and clear work on any level
   const allPresentLevels = Array.from(new Set(unifiedSpells.map(s => s.level))).sort(
     (a, b) => a - b
@@ -498,24 +502,42 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
           <div
             className={cn(
               "flex items-center gap-2 px-3 py-1 rounded-full border transition-all",
-              limitFlash
-                ? "bg-rose-500/20 border-rose-400"
+              limitFlash || isOverPrepared
+                ? "bg-rose-500/20 border-rose-400 text-rose-300"
                 : isAtLimit
                 ? "bg-amber-500/15 border-amber-400/45"
                 : "bg-mirage-50 dark:bg-mirage-950 border-mirage-200 dark:border-mirage-800"
             )}
           >
-            <BookmarkIcon className={cn("size-3.5 fill-current shrink-0", isAtLimit ? "text-amber-400" : "text-[#bb99ff]")} />
+            {/* Show red icon when over limit, amber when full, purple otherwise */}
+            <BookmarkIcon
+              className={cn(
+                "size-3.5 fill-current shrink-0",
+                isOverPrepared
+                  ? "text-rose-400"
+                  : isAtLimit
+                  ? "text-amber-400"
+                  : "text-[#bb99ff]"
+              )}
+            />
             <span className="text-xs font-black font-mono shrink-0">
               {preparedCount}
               {maxPrepared > 0 ? ` / ${maxPrepared}` : ""}
+              {isOverPrepared ? `・超 ${leveledExcess}` : ""}
             </span>
 
             {maxPrepared > 0 && (
               <>
                 <div className="w-16 h-1.5 rounded-full bg-mirage-200 dark:bg-mirage-800 overflow-hidden shrink-0">
                   <div
-                    className={cn("h-full transition-all duration-300", isAtLimit ? "bg-amber-400" : visualTheme.orb)}
+                    className={cn(
+                      "h-full transition-all duration-300",
+                      isOverPrepared
+                        ? "bg-rose-500"
+                        : isAtLimit
+                        ? "bg-amber-400"
+                        : visualTheme.orb
+                    )}
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
@@ -554,12 +576,15 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
             <span
               className={cn(
                 "px-2.5 py-1 rounded-full text-[11px] font-black font-mono shrink-0 border",
-                isCantripAtLimit
+                isOverCantrip
+                  ? "bg-rose-500/20 text-rose-300 border-rose-400"
+                  : isCantripAtLimit
                   ? "bg-amber-500/15 text-amber-400 border-amber-400/45"
                   : "bg-sky-500/15 text-sky-400 border-transparent"
               )}
             >
               戲法 {preparedCantripCount}/{maxCantrips}
+              {isOverCantrip ? `・超 ${cantripExcess}` : ""}
             </span>
           )}
         </div>
@@ -605,7 +630,15 @@ export default function SpellbookModal({ tokenId }: { tokenId: string }) {
           </button>
         </div>
       </div>
-
+      {isAnyOverLimit && (
+        <div className="shrink-0 px-4 py-1.5 bg-rose-500/20 border-b border-rose-400/40 text-rose-300 text-xs font-black text-center">
+          目前超出記憶上限，請從中間「今日記憶」移出
+          {leveledExcess > 0 ? ` ${leveledExcess} 首法術` : ""}
+          {leveledExcess > 0 && cantripExcess > 0 ? "與" : ""}
+          {cantripExcess > 0 ? ` ${cantripExcess} 首戲法` : ""}
+          ，降回上限後方可施法
+        </div>
+      )}
       {/* 3-column workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-12 divide-x divide-mirage-200 dark:divide-mirage-800 overflow-hidden">
         {/* LEFT COLUMN (4 Cols): Unprepared library + scoped import/export/clear footer */}

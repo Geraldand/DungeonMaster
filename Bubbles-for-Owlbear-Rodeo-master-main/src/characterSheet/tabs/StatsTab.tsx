@@ -22,6 +22,7 @@ import {
   ConditionBanIcon,
   LanguageBubbleIcon,
   SettingsSliderIcon,
+  getUnifiedSpells,
   ExhaustionFlameIcon
 } from "../SheetComponents";
 import {
@@ -66,8 +67,8 @@ const SKILL_ABILITY_FILTERS = [
 const QUICK_LANGUAGES = ["通用語", "精靈語", "矮人語", "龍語", "巨人語", "地精語", "煉獄語", "深淵語", "天界語", "木族語", "地底通用語"];
 
 export default function StatsTab() {
-  const { token, name, isReadOnly } = useTokenState();
-  const { updateTokenData, updateMultipleTokenData } = useTokenDispatch() as any;
+  const { token, name, role, sheetPermission, isReadOnly, syncGroupId } = useTokenState();
+  const { updateTokenData, updateMultipleTokenData, syncToGroup } = useTokenDispatch() as any;
 
   const [skillAbilityFilter, setSkillAbilityFilter] = useState<string>("all");
   const [traitsModalOpen, setTraitsModalOpen] = useState(false);
@@ -76,7 +77,53 @@ export default function StatsTab() {
 
   const rawMetadata = (token.item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
   const traits: CharacterTraitsConfig = rawMetadata.characterTraits || {};
+  const revealedInfo: string[] = Array.isArray(rawMetadata.revealedInfo)
+    ? rawMetadata.revealedInfo
+    : [];
+  const isGmReadonlyMode = role === "GM" && sheetPermission === "readonly";
 
+  const isTraitRevealed = (
+    key: "speed" | "senses" | "defense" | "conditionImmunities" | "languages"
+  ) => {
+    if (key === "defense") {
+      return (
+        revealedInfo.includes("defense") ||
+        revealedInfo.includes("resistances") ||
+        revealedInfo.includes("immunities") ||
+        revealedInfo.includes("vulnerabilities")
+      );
+    }
+    return revealedInfo.includes(key);
+  };
+
+  const handleToggleTraitReveal = async (
+    key: "speed" | "senses" | "defense" | "conditionImmunities" | "languages"
+  ) => {
+    if (!isGmReadonlyMode) return;
+    playClickSound();
+    const currentlyRevealed = isTraitRevealed(key);
+    let nextRevealed: string[];
+
+    if (key === "defense") {
+      const cleaned = revealedInfo.filter(
+        (x) => !["defense", "resistances", "immunities", "vulnerabilities"].includes(x)
+      );
+      nextRevealed = currentlyRevealed ? cleaned : [...cleaned, "defense"];
+    } else {
+      nextRevealed = currentlyRevealed
+        ? revealedInfo.filter((x) => x !== key)
+        : [...revealedInfo, key];
+    }
+
+    await updateTokenData("revealedInfo", nextRevealed);
+    if (syncGroupId && syncToGroup) {
+      await syncToGroup((item: any) => {
+        const m = { ...((item.metadata[PLUGIN_METADATA_ID] as any) || {}) };
+        m.revealedInfo = nextRevealed;
+        item.metadata[PLUGIN_METADATA_ID] = m;
+      });
+    }
+  };
   const exhaustion = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
   const effectiveStats = computeEffectiveStats(
     token.abilities,
@@ -236,7 +283,10 @@ export default function StatsTab() {
         if (json.saves) updates[SAVES_METADATA_ID] = json.saves;
         if (json.skills) updates[SKILLS_METADATA_ID] = json.skills;
         if (json.actions) updates[ACTIONS_METADATA_ID] = json.actions;
-        if (json.spells) updates[SPELLS_METADATA_ID] = json.spells;
+        if (json.spells) {
+          updates[SPELLS_METADATA_ID] = json.spells;
+          updates["spellbook"] = [];
+        }
         if (json.health !== undefined) updates[HEALTH_METADATA_ID] = Number(json.health);
         if (json.maxHealth !== undefined) updates[MAX_HEALTH_METADATA_ID] = Number(json.maxHealth);
         if (json.tempHealth !== undefined) updates[TEMP_HEALTH_METADATA_ID] = Number(json.tempHealth);
@@ -267,6 +317,10 @@ export default function StatsTab() {
         if (typeof json.portraitLore === "string") updates["portraitLore"] = json.portraitLore;
         if (Array.isArray(json.revealedInfo)) updates["revealedInfo"] = json.revealedInfo;
         if (Array.isArray(json.hiddenTags)) updates["hiddenTags"] = json.hiddenTags;
+        if (json.sheetCategory) updates["sheetCategory"] = json.sheetCategory;
+        if (json.sheetPermission) updates["sheetPermission"] = json.sheetPermission;
+        if (json.inventoryTheme) updates["inventoryTheme"] = json.inventoryTheme;
+        if (json.tempHpSource) updates["tempHpSource"] = json.tempHpSource;
 
         if (json.actionOrder) updates["actionOrder"] = json.actionOrder;
         if (json.tagOrder) updates["tagOrder"] = json.tagOrder;
@@ -293,7 +347,7 @@ export default function StatsTab() {
       saves: token.saves,
       skills: token.skills,
       actions: token.actions,
-      spells: token.spells,
+      spells: getUnifiedSpells(token.spells || [], rawMetadata.spellbook || []),
       health: token.health,
       maxHealth: token.maxHealth,
       tempHealth: token.tempHealth,
@@ -324,6 +378,10 @@ export default function StatsTab() {
       portraitLore: rawMetadata.portraitLore || "",
       revealedInfo: rawMetadata.revealedInfo || [],
       hiddenTags: rawMetadata.hiddenTags || [],
+      sheetCategory: rawMetadata.sheetCategory,
+      sheetPermission: rawMetadata.sheetPermission,
+      inventoryTheme: rawMetadata.inventoryTheme,
+      tempHpSource: rawMetadata.tempHpSource,
 
       actionOrder: token.actionOrder,
       tagOrder: token.tagOrder,
@@ -578,7 +636,7 @@ export default function StatsTab() {
         })}
       </div>
 
-      {/* Evenly distributed 5-column traits bar and settings button */}
+      {/* Evenly distributed 5-column traits bar with DM one-click reveal in readonly mode */}
       <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-white dark:bg-mirage-900/50 border border-mirage-200/70 dark:border-mirage-800/60 shadow-sm">
         <div className="flex-1 min-w-0 grid grid-cols-5 gap-1">
           {/* Speed */}
@@ -598,13 +656,24 @@ export default function StatsTab() {
                     </div>
                   ))
                 )}
+                {isGmReadonlyMode && (
+                  <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                    {isTraitRevealed("speed") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                  </div>
+                )}
               </div>
             }
           >
             <div
+              onClick={() => isGmReadonlyMode && handleToggleTraitReveal("speed")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default truncate px-1",
-                speedEntries.length > 0
+                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border truncate px-1 transition-all",
+                isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
+                isGmReadonlyMode
+                  ? isTraitRevealed("speed")
+                    ? "bg-sky-500/15 text-sky-400 border-sky-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : speedEntries.length > 0
                   ? passiveTotals.speedBonus !== 0
                     ? "bg-[#bb99ff]/15 text-[#bb99ff] border-[#bb99ff]/40"
                     : "bg-sky-500/15 text-sky-400 border-sky-400/30"
@@ -630,13 +699,24 @@ export default function StatsTab() {
                     <div key={i} className="font-bold text-gray-100">{s}</div>
                   ))
                 )}
+                {isGmReadonlyMode && (
+                  <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                    {isTraitRevealed("senses") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                  </div>
+                )}
               </div>
             }
           >
             <div
+              onClick={() => isGmReadonlyMode && handleToggleTraitReveal("senses")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1",
-                senseEntries.length > 0
+                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border px-1 transition-all",
+                isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
+                isGmReadonlyMode
+                  ? isTraitRevealed("senses")
+                    ? "bg-indigo-500/15 text-indigo-400 border-indigo-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : senseEntries.length > 0
                   ? "bg-indigo-500/15 text-indigo-400 border-indigo-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
@@ -695,13 +775,24 @@ export default function StatsTab() {
                     )}
                   </>
                 )}
+                {isGmReadonlyMode && (
+                  <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                    {isTraitRevealed("defense") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                  </div>
+                )}
               </div>
             }
           >
             <div
+              onClick={() => isGmReadonlyMode && handleToggleTraitReveal("defense")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1",
-                defenseCount > 0
+                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border px-1 transition-all",
+                isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
+                isGmReadonlyMode
+                  ? isTraitRevealed("defense")
+                    ? "bg-amber-500/15 text-amber-400 border-amber-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : defenseCount > 0
                   ? "bg-amber-500/15 text-amber-400 border-amber-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
@@ -729,13 +820,24 @@ export default function StatsTab() {
                     ))}
                   </div>
                 )}
+                {isGmReadonlyMode && (
+                  <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                    {isTraitRevealed("conditionImmunities") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                  </div>
+                )}
               </div>
             }
           >
             <div
+              onClick={() => isGmReadonlyMode && handleToggleTraitReveal("conditionImmunities")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1",
-                condImmunities.length > 0
+                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border px-1 transition-all",
+                isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
+                isGmReadonlyMode
+                  ? isTraitRevealed("conditionImmunities")
+                    ? "bg-rose-500/15 text-rose-400 border-rose-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : condImmunities.length > 0
                   ? "bg-rose-500/15 text-rose-400 border-rose-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
@@ -773,13 +875,24 @@ export default function StatsTab() {
                     </p>
                   </div>
                 )}
+                {isGmReadonlyMode && (
+                  <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
+                    {isTraitRevealed("languages") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                  </div>
+                )}
               </div>
             }
           >
             <div
+              onClick={() => isGmReadonlyMode && handleToggleTraitReveal("languages")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border cursor-default px-1",
-                languageList.length > 0 || proficienciesText
+                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border px-1 transition-all",
+                isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
+                isGmReadonlyMode
+                  ? isTraitRevealed("languages")
+                    ? "bg-emerald-500/15 text-emerald-400 border-emerald-400/40"
+                    : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : languageList.length > 0 || proficienciesText
                   ? "bg-emerald-500/15 text-emerald-400 border-emerald-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
@@ -926,7 +1039,7 @@ export default function StatsTab() {
                       content={
                         <div className="flex flex-col gap-1">
                           <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
-                            <span>{skillInfo.name}加值明細</span>
+                            <span>{skillInfo.name}加值</span>
                             <span className="font-mono">{formatModifier(totalBonus)}</span>
                           </div>
                           <div className="flex items-center justify-between text-[11px] font-bold">
@@ -1017,7 +1130,7 @@ export default function StatsTab() {
             className="w-full max-w-[420px] max-h-[85vh] flex flex-col rounded-3xl bg-white dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 border border-mirage-200 dark:border-mirage-800 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
           >
             <div className="shrink-0 px-5 py-3.5 bg-mirage-50 dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between">
-              <h3 className="text-sm font-black">角色速度、感官、免疫與語言設定</h3>
+              <h3 className="text-sm font-black">角色能力設定</h3>
               <button
                 type="button"
                 onClick={() => setTraitsModalOpen(false)}
@@ -1129,7 +1242,7 @@ export default function StatsTab() {
               {traitsTab === "defense" && (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between text-[11px] font-bold text-mirage-400">
-                    <span>點選屬性循環切換狀態</span>
+                    <span>點選切換狀態</span>
                     <div className="flex items-center gap-2 text-[10px]">
                       <span className="text-amber-400">抗性</span>
                       <span className="text-cyan-400">免疫</span>

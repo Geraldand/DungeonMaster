@@ -127,7 +127,7 @@ export function CroppedImage({
   );
 }
 
-// Full-artwork lightbox overlay supporting multi-image gallery browsing, zoom/pan, and lore description
+// Full-artwork lightbox overlay with GPU-accelerated zoom/pan and strict close-button exit
 export function LightboxOverlay({
   src,
   images,
@@ -136,7 +136,7 @@ export function LightboxOverlay({
   title,
   description,
   headerActions,
-  footerExtra,
+  customBody,
   onClose
 }: {
   src: string | null;
@@ -146,7 +146,7 @@ export function LightboxOverlay({
   title?: string;
   description?: string;
   headerActions?: React.ReactNode;
-  footerExtra?: React.ReactNode;
+  customBody?: React.ReactNode;
   onClose: () => void;
 }) {
   const gallery = useMemo(() => {
@@ -157,83 +157,133 @@ export function LightboxOverlay({
     return src ? [src] : [];
   }, [images, src]);
 
-  const isVisible = open !== undefined ? open && gallery.length > 0 : Boolean(src && gallery.length > 0);
+  const hasCustomBody = Boolean(customBody);
+  const isVisible =
+    open !== undefined
+      ? open && (gallery.length > 0 || hasCustomBody)
+      : Boolean(src && gallery.length > 0);
 
   const [activeIndex, setActiveIndex] = useState(0);
-  const [zoom, setZoom] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [isZoomed, setIsZoomed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [hideLoreBox, setHideLoreBox] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const zoomLabelRef = useRef<HTMLSpanElement | null>(null);
+  const zoomRef = useRef(1);
+  const isZoomedRef = useRef(false);
   const offsetRef = useRef({ x: 0, y: 0 });
+  const rafRef = useRef<number | null>(null);
   const panStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
-  const hasDraggedRef = useRef(false);
 
   const safeIndex = Math.min(activeIndex, Math.max(0, gallery.length - 1));
   const activeSrc = gallery[safeIndex] || "";
+
+  const scheduleTransform = () => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (imgRef.current) {
+        const { x, y } = offsetRef.current;
+        imgRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoomRef.current})`;
+      }
+      if (zoomLabelRef.current) {
+        zoomLabelRef.current.textContent = `${Math.round(zoomRef.current * 100)}%`;
+      }
+    });
+  };
+
+  const applyZoomImmediate = (nextRaw: number) => {
+    const next = Math.max(0.5, Math.min(4, Number(nextRaw.toFixed(2))));
+    zoomRef.current = next;
+    if (next <= 1) {
+      offsetRef.current = { x: 0, y: 0 };
+    }
+    const nextZoomed = next > 1;
+    if (nextZoomed !== isZoomedRef.current) {
+      isZoomedRef.current = nextZoomed;
+      setIsZoomed(nextZoomed);
+    }
+    scheduleTransform();
+  };
 
   useEffect(() => {
     if (isVisible) {
       const clampedInit = Math.max(0, Math.min(initialIndex, Math.max(0, gallery.length - 1)));
       setActiveIndex(clampedInit);
+      setHideLoreBox(false);
     }
   }, [isVisible, initialIndex, gallery.length]);
 
   useEffect(() => {
-    setZoom(1);
+    zoomRef.current = 1;
     offsetRef.current = { x: 0, y: 0 };
-    setOffset({ x: 0, y: 0 });
-    hasDraggedRef.current = false;
+    isZoomedRef.current = false;
+    setIsZoomed(false);
+    setIsPanning(false);
+    panStartRef.current = null;
+    scheduleTransform();
   }, [activeSrc]);
 
+  // Preload all gallery images for instant switching
   useEffect(() => {
-    if (!isVisible) return;
+    if (!isVisible || gallery.length <= 1) return;
+    gallery.forEach((url) => {
+      const preload = new window.Image();
+      preload.src = url;
+    });
+  }, [isVisible, gallery]);
+
+  // Attach native non-passive wheel listener for smooth zoom without React re-renders
+  useEffect(() => {
+    if (!isVisible || hasCustomBody) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      applyZoomImmediate(zoomRef.current * factor);
+    };
+
+    stageEl.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => {
+      stageEl.removeEventListener("wheel", handleNativeWheel);
+    };
+  }, [isVisible, hasCustomBody, activeSrc]);
+
+  // Keyboard arrow navigation for multi-image galleries only
+  useEffect(() => {
+    if (!isVisible || hasCustomBody || gallery.length <= 1) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-        return;
-      }
       if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (gallery.length > 1) {
-        if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
-        } else if (e.key === "ArrowRight") {
-          e.preventDefault();
-          setActiveIndex(prev => (prev + 1) % gallery.length);
-        }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setActiveIndex(prev => (prev + 1) % gallery.length);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isVisible, gallery.length, onClose]);
+  }, [isVisible, hasCustomBody, gallery.length]);
 
-  if (!isVisible || !activeSrc) return null;
-
-  const clampZoom = (val: number) => Math.max(0.5, Math.min(4, Number(val.toFixed(2))));
-
-  const applyZoom = (updater: (prev: number) => number) => {
-    setZoom(prev => {
-      const next = updater(prev);
-      if (next <= 1) {
-        offsetRef.current = { x: 0, y: 0 };
-        setOffset({ x: 0, y: 0 });
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
       }
-      return next;
-    });
-  };
+    };
+  }, []);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    applyZoom(prev => clampZoom(prev + delta));
-  };
+  if (!isVisible || (!activeSrc && !hasCustomBody)) return null;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    hasDraggedRef.current = false;
-    if (zoom <= 1) return;
+    if (zoomRef.current <= 1) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -247,54 +297,39 @@ export function LightboxOverlay({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isPanning || !panStartRef.current) return;
+    if (!panStartRef.current) return;
     const dx = e.clientX - panStartRef.current.clientX;
     const dy = e.clientY - panStartRef.current.clientY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-      hasDraggedRef.current = true;
-    }
-    const nextX = panStartRef.current.startX + dx;
-    const nextY = panStartRef.current.startY + dy;
-    offsetRef.current = { x: nextX, y: nextY };
-    if (imgRef.current) {
-      imgRef.current.style.transform = `translate3d(${nextX}px, ${nextY}px, 0) scale(${zoom})`;
-    }
+    offsetRef.current = {
+      x: panStartRef.current.startX + dx,
+      y: panStartRef.current.startY + dy
+    };
+    scheduleTransform();
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isPanning) {
+    if (!panStartRef.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
-      setIsPanning(false);
-      panStartRef.current = null;
-      setOffset({ ...offsetRef.current });
     }
-  };
-
-  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    if (hasDraggedRef.current) {
-      hasDraggedRef.current = false;
-      return;
-    }
-    onClose();
+    panStartRef.current = null;
+    setIsPanning(false);
   };
 
   const trimmedDescription = (description || "").trim();
 
   return (
     <div
-      onClick={handleBackdropClick}
-      className="fixed inset-0 z-[500] flex flex-col bg-black/85 backdrop-blur-md animate-in fade-in duration-150 select-none"
+      onClick={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-[500] flex flex-col bg-[#0c0e16]/95 select-none"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex items-center justify-between px-4 py-2.5 bg-black/60 border-b border-white/10 text-white shrink-0 z-10 gap-2"
-      >
+      {/* Top control bar */}
+      <div className="flex items-center justify-between px-4 py-2.5 bg-black/75 border-b border-white/10 text-white shrink-0 z-30 gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-black text-sm sm:text-base truncate">
             {title || "檢視完整圖片"}
           </span>
-          {gallery.length > 1 && (
+          {!hasCustomBody && gallery.length > 1 && (
             <span className="px-2 py-0.5 rounded-full bg-white/10 text-[11px] font-mono font-bold text-[#bb99ff] shrink-0">
               {safeIndex + 1} / {gallery.length}
             </span>
@@ -303,37 +338,49 @@ export function LightboxOverlay({
 
         <div className="flex items-center gap-1 shrink-0">
           {headerActions}
-          <button
-            type="button"
-            onClick={() => applyZoom(prev => clampZoom(prev - 0.25))}
-            title="縮小"
-            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
-          >
-            <ZoomOutIcon className="size-4" />
-          </button>
-          <span className="text-xs font-mono font-bold w-11 text-center text-gray-300">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => applyZoom(prev => clampZoom(prev + 0.25))}
-            title="放大"
-            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
-          >
-            <ZoomInIcon className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              offsetRef.current = { x: 0, y: 0 };
-              setOffset({ x: 0, y: 0 });
-            }}
-            title="重置比例"
-            className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
-          >
-            <ResetIcon className="size-4" />
-          </button>
+          {!hasCustomBody && trimmedDescription && (
+            <button
+              type="button"
+              onClick={() => setHideLoreBox(prev => !prev)}
+              className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-gray-200 outline-none mr-0.5"
+            >
+              {hideLoreBox ? "顯示文字" : "隱藏文字"}
+            </button>
+          )}
+          {!hasCustomBody && (
+            <>
+              <button
+                type="button"
+                onClick={() => applyZoomImmediate(zoomRef.current - 0.25)}
+                title="縮小"
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+              >
+                <ZoomOutIcon className="size-4" />
+              </button>
+              <span
+                ref={zoomLabelRef}
+                className="text-xs font-mono font-bold w-11 text-center text-gray-300"
+              >
+                {Math.round(zoomRef.current * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => applyZoomImmediate(zoomRef.current + 0.25)}
+                title="放大"
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+              >
+                <ZoomInIcon className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZoomImmediate(1)}
+                title="重置比例"
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 outline-none"
+              >
+                <ResetIcon className="size-4" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -345,88 +392,77 @@ export function LightboxOverlay({
         </div>
       </div>
 
-      <div
-        onWheel={handleWheel}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className={`relative flex-1 min-h-0 flex items-center justify-center p-4 overflow-hidden ${
-          zoom > 1 ? (isPanning ? "cursor-grabbing" : "cursor-grab") : "cursor-default"
-        }`}
-      >
-        {gallery.length > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
-              }}
-              title="上一張"
-              className="absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/60 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 shadow-lg transition-colors outline-none"
-            >
-              <ChevronLeftIcon className="size-5" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveIndex(prev => (prev + 1) % gallery.length);
-              }}
-              title="下一張"
-              className="absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/60 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 shadow-lg transition-colors outline-none"
-            >
-              <ChevronRightIcon className="size-5" />
-            </button>
-          </>
-        )}
-
-        <img
-          ref={imgRef}
-          src={activeSrc}
-          alt={title || "完整美術圖"}
-          draggable={false}
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})`,
-            willChange: "transform"
-          }}
-          className="max-w-full max-h-full object-contain rounded-xl shadow-2xl"
-        />
-      </div>
-
-      {(gallery.length > 1 || trimmedDescription || footerExtra) && (
+      {/* Main stage: either full-page DM editor or full-bleed artwork with visual-novel lore overlay */}
+      {hasCustomBody ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {customBody}
+        </div>
+      ) : (
         <div
-          onClick={(e) => e.stopPropagation()}
-          className="shrink-0 bg-black/75 border-t border-white/10 px-4 py-3 flex flex-col gap-2.5 max-h-[42vh] overflow-y-auto editor-scrollbar"
+          ref={stageRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className={`relative flex-1 min-h-0 flex items-center justify-center p-3 overflow-hidden touch-none ${
+            isZoomed ? (isPanning ? "cursor-grabbing" : "cursor-grab") : "cursor-default"
+          }`}
         >
           {gallery.length > 1 && (
-            <div className="flex items-center justify-center gap-2 overflow-x-auto pb-0.5">
-              {gallery.map((url, idx) => (
-                <button
-                  key={`${url}-${idx}`}
-                  type="button"
-                  onClick={() => setActiveIndex(idx)}
-                  className={`w-11 h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-all outline-none ${
-                    idx === safeIndex
-                      ? "border-[#bb99ff] scale-105 opacity-100"
-                      : "border-white/15 opacity-55 hover:opacity-90"
-                  }`}
-                >
-                  <img src={url} alt="" className="w-full h-full object-cover" draggable={false} />
-                </button>
-              ))}
-            </div>
+            <>
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveIndex(prev => (prev - 1 + gallery.length) % gallery.length);
+                }}
+                title="上一張"
+                className="absolute left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/65 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 transition-colors outline-none"
+              >
+                <ChevronLeftIcon className="size-5" />
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveIndex(prev => (prev + 1) % gallery.length);
+                }}
+                title="下一張"
+                className="absolute right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-black/65 hover:bg-[#bb99ff] hover:text-slate-950 text-white border border-white/15 transition-colors outline-none"
+              >
+                <ChevronRightIcon className="size-5" />
+              </button>
+            </>
           )}
 
-          {trimmedDescription && (
-            <div className="rounded-2xl bg-white/5 border border-white/10 px-3.5 py-2.5 text-xs leading-relaxed text-gray-200 whitespace-pre-wrap select-text">
-              {trimmedDescription}
+          <img
+            ref={imgRef}
+            src={activeSrc}
+            alt={title || "完整美術圖"}
+            draggable={false}
+            decoding="async"
+            style={{
+              transform: `translate3d(${offsetRef.current.x}px, ${offsetRef.current.y}px, 0) scale(${zoomRef.current})`,
+              willChange: "transform",
+              backfaceVisibility: "hidden"
+            }}
+            className="max-w-full max-h-full object-contain rounded-xl"
+          />
+
+          {/* Visual-novel style fixed-height translucent dark lore overlay */}
+          {trimmedDescription && !hideLoreBox && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/95 via-black/82 to-transparent pt-10 pb-3.5 px-5"
+            >
+              <div className="max-w-[720px] mx-auto h-[112px] overflow-y-auto editor-scrollbar pr-1.5 text-[14px] leading-relaxed text-gray-100 whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-text">
+                {trimmedDescription}
+              </div>
             </div>
           )}
-
-          {footerExtra}
         </div>
       )}
     </div>

@@ -224,15 +224,9 @@ export default function BulkEditor() {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
 
   const gmTitles = [
-    "這次要移動什麼呢...",
-    "這次該派誰出馬呢？",
-    "在陰影中指手畫腳...",
     "給他們來點小驚喜",
-    "你翻開了下一頁...",
-    "這群倒楣鬼快到了...",
-    "你正冷眼看著一切",
     "這是...龍與地下城....",
-    "要不要擲個暗骰?",
+    "別忘了，慢慢來",
     "總覽資訊",
   ];
   const [headerTitle] = useState(() => gmTitles[Math.floor(Math.random() * gmTitles.length)]);

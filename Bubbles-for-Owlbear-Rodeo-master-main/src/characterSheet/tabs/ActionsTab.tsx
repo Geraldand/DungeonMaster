@@ -558,61 +558,70 @@ export default function ActionsTab() {
       ? [...nonBasicTags, ...(hasBasicActions ? ["基礎"] : [])]
       : [selectedTag];
 
+        // Streamlined flat action list for player readonly view without tag clutter or default basic actions
+  const readonlyFilteredActions = isReadOnly
+    ? visibleActionsPool.filter((a) => {
+        if ((a.tag || "") === "基礎" || a.id.startsWith("basic-")) return false;
+        if (selectedType !== "all" && a.type !== selectedType) return false;
+        return true;
+      })
+    : [];
+
   return (
-    <div className="flex flex-col gap-4 pb-20 relative">
-      <div className="flex flex-col gap-2.5 z-20 sticky top-0 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md py-2.5 border-b border-mirage-200 dark:border-mirage-800">
-        <div className="flex items-center gap-2">
-          <div
-            ref={marqueeRef}
-            onMouseEnter={() => {
-              isMarqueeHoverRef.current = true;
-            }}
-            onMouseLeave={() => {
-              isMarqueeHoverRef.current = false;
-            }}
-            className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setSelectedTag("all");
+    <div className="flex flex-col gap-3 pb-20 relative">
+      <div className="flex flex-col gap-2 z-20 sticky top-0 bg-mirage-50/95 dark:bg-mirage-950/95 backdrop-blur-md py-2 border-b border-mirage-200 dark:border-mirage-800">
+        {!isReadOnly && (
+          <div className="flex items-center gap-2">
+            <div
+              ref={marqueeRef}
+              onMouseEnter={() => {
+                isMarqueeHoverRef.current = true;
               }}
-              className={cn(
-                "px-3 py-1 rounded-full text-xs font-black shrink-0 border transition-all outline-none",
-                selectedTag === "all"
-                  ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
-                  : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800 hover:text-mirage-900 dark:hover:text-white"
-              )}
+              onMouseLeave={() => {
+                isMarqueeHoverRef.current = false;
+              }}
+              className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
             >
-              全部
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  setSelectedTag("all");
+                }}
+                className={cn(
+                  "px-3 py-1 rounded-full text-xs font-black shrink-0 border transition-all outline-none",
+                  selectedTag === "all"
+                    ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
+                    : "bg-white dark:bg-mirage-900 text-mirage-500 border-mirage-200 dark:border-mirage-800 hover:text-mirage-900 dark:hover:text-white"
+                )}
+              >
+                全部
+              </button>
 
-            {nonBasicTags.map(tag => {
-              const active = selectedTag === tag;
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    setSelectedTag(prev => (prev === tag ? "all" : tag));
-                    setCollapsedTags(p => ({ ...p, [tag]: false }));
-                  }}
-                  className={cn(
-                    "px-3 py-1 rounded-full text-xs font-bold shrink-0 border transition-all outline-none",
-                    active
-                      ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
-                      : "bg-white dark:bg-mirage-900 text-mirage-600 dark:text-mirage-300 border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff]/50"
-                  )}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
+              {nonBasicTags.map((tag) => {
+                const active = selectedTag === tag;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setSelectedTag((prev) => (prev === tag ? "all" : tag));
+                      setCollapsedTags((p) => ({ ...p, [tag]: false }));
+                    }}
+                    className={cn(
+                      "px-3 py-1 rounded-full text-xs font-bold shrink-0 border transition-all outline-none",
+                      active
+                        ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm"
+                        : "bg-white dark:bg-mirage-900 text-mirage-600 dark:text-mirage-300 border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff]/50"
+                    )}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
 
-          {!isReadOnly && (
             <div className="flex items-center gap-1.5 shrink-0 pl-1">
               <Button
                 variant="outline"
@@ -645,7 +654,7 @@ export default function ActionsTab() {
                 onClick={() =>
                   openActionWorkshopModal(token.item.id, {
                     defaultTag: selectedTag === "all" ? "一般" : selectedTag,
-                    mode: "library"
+                    mode: "library",
                   })
                 }
                 aria-label="開啟動作與能力設定工坊"
@@ -653,12 +662,12 @@ export default function ActionsTab() {
                 <PlusIcon className="size-4" />
               </Button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Full-width segmented action type track */}
         <div className="grid grid-cols-6 gap-0.5 bg-white dark:bg-mirage-900 p-1 rounded-full border border-mirage-200 dark:border-mirage-800 shadow-sm">
-          {QUICK_ACTION_TYPE_FILTERS.map(tf => {
+          {QUICK_ACTION_TYPE_FILTERS.map((tf) => {
             const active = selectedType === tf.id;
             return (
               <button
@@ -666,7 +675,7 @@ export default function ActionsTab() {
                 type="button"
                 onClick={() => {
                   playClickSound();
-                  setSelectedType(prev => (prev === tf.id && tf.id !== "all" ? "all" : tf.id));
+                  setSelectedType((prev) => (prev === tf.id && tf.id !== "all" ? "all" : tf.id));
                 }}
                 className={cn(
                   "h-7 rounded-full text-[11px] font-bold transition-all outline-none flex items-center justify-center gap-1",
@@ -685,187 +694,219 @@ export default function ActionsTab() {
         </div>
       </div>
 
-      {/* Category Accordions */}
-      {groupsToRender.map(groupKey => {
-        const isBasicGroup = groupKey === "基礎";
-        const groupActions = visibleActionsPool.filter(a => {
-          if ((a.tag || "一般") !== groupKey) return false;
-          if (selectedType !== "all" && a.type !== selectedType) return false;
-          return true;
-        });
+      {/* Player Readonly View: Direct Flat Cards Without Sub-Category Accordions */}
+      {isReadOnly ? (
+        readonlyFilteredActions.length === 0 ? (
+          <div className="py-10 text-center text-xs font-bold text-mirage-400 bg-white/40 dark:bg-mirage-900/30 rounded-2xl border border-dashed border-mirage-200 dark:border-mirage-800">
+            尚待觀察此目標的行動模式
+          </div>
+        ) : (
+          <div
+            className={cn(
+              viewMode === "grid" ? "grid grid-cols-2 gap-3" : "flex flex-col gap-3"
+            )}
+          >
+            {readonlyFilteredActions.map((act: CustomAction, index: number) => (
+              <SortableActionItem
+                key={act.id || `ro-act-${index}`}
+                act={act}
+                viewMode={viewMode}
+                isReadOnly={true}
+                onEdit={() => {}}
+                onDelete={() => {}}
+                onUpdate={() => {}}
+                passiveTotals={effectiveStats.passiveTotals}
+                profBonus={profBonus}
+                tokenAbilities={effectiveStats.effectiveAbilities}
+                role={role}
+                canCastEmbers={canCastEmbers}
+              />
+            ))}
+          </div>
+        )
+      ) : (
+        /* Full Editable View: Category Accordions */
+        groupsToRender.map((groupKey) => {
+          const isBasicGroup = groupKey === "基礎";
+          const groupActions = visibleActionsPool.filter((a) => {
+            if ((a.tag || "一般") !== groupKey) return false;
+            if (selectedType !== "all" && a.type !== selectedType) return false;
+            return true;
+          });
 
-        if (groupActions.length === 0) return null;
+          if (groupActions.length === 0) return null;
 
-        const allHiddenInGroup = groupActions.every(a => Boolean(a.isHidden));
-        const someHiddenInGroup = groupActions.some(a => Boolean(a.isHidden));
-        const visibleCountInGroup = groupActions.filter(a => !a.isHidden).length;
+          const allHiddenInGroup = groupActions.every((a) => Boolean(a.isHidden));
+          const someHiddenInGroup = groupActions.some((a) => Boolean(a.isHidden));
+          const visibleCountInGroup = groupActions.filter((a) => !a.isHidden).length;
 
-        return (
-          <div key={groupKey} className="flex flex-col gap-2 mb-2">
-            <div
-              className={cn(
-                "flex items-center justify-between p-3 rounded-2xl cursor-pointer transition-colors select-none shadow-sm group",
-                isBasicGroup
-                  ? "bg-mirage-100/35 dark:bg-mirage-900/25 opacity-80 hover:opacity-100"
-                  : "bg-mirage-100/50 dark:bg-mirage-900/40 hover:bg-mirage-200/50 dark:hover:bg-mirage-800/60"
-              )}
-              onClick={() => {
-                playClickSound();
-                setCollapsedTags(p => ({ ...p, [groupKey]: !p[groupKey] }));
-              }}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className={cn(
-                    "w-1.5 h-6 rounded-full",
-                    isBasicGroup ? "bg-mirage-500/50" : "bg-[#bb99ff]/80"
-                  )}
-                />
-                {!isReadOnly &&
-                !isBasicGroup &&
-                editingTagTitle !== null &&
-                editingTagTitle.old === groupKey ? (
-                  <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
-                    <Input
-                      value={editingTagTitle.new}
-                      onChange={e =>
-                        setEditingTagTitle({ ...editingTagTitle, new: e.target.value })
-                      }
-                      className="h-8 text-sm font-bold rounded-full w-32 shadow-inner"
-                    />
-                    <Button
-                      size="sm"
-                      style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
-                      className="h-8 px-4 text-xs font-bold rounded-full shadow-sm border-none"
-                      onClick={() => {
-                        playClickSound();
-                        handleRenameTag(groupKey, editingTagTitle.new);
-                        setEditingTagTitle(null);
-                      }}
-                    >
-                      儲存
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-[15px] font-bold text-mirage-900 dark:text-mirage-50">
-                      {groupKey}
-                    </h3>
-                    {role === "GM" && !isBasicGroup && (
-                      <button
-                        onClick={e => {
-                          playClickSound();
-                          toggleCategoryBatchVisibility(e, groupKey);
-                        }}
-                        aria-label={allHiddenInGroup ? "顯示整組分類" : "隱藏整組分類"}
-                        className={cn(
-                          "inline-flex items-center gap-1 px-2 py-1 rounded-full border transition-all shadow-sm outline-none shrink-0 text-[10px] font-black",
-                          allHiddenInGroup
-                            ? "bg-mirage-100 dark:bg-mirage-800/80 text-mirage-400 border-mirage-200 dark:border-mirage-700"
-                            : someHiddenInGroup
-                            ? "bg-amber-500/15 text-amber-400 border-amber-500/40"
-                            : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/60"
-                        )}
-                      >
-                        {allHiddenInGroup ? (
-                          <EyeClosedIcon className="size-3.5" />
-                        ) : (
-                          <EyeOpenIcon className="size-3.5" />
-                        )}
-                        {someHiddenInGroup && !allHiddenInGroup && (
-                          <span>
-                            {visibleCountInGroup}/{groupActions.length}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </div>
+          return (
+            <div key={groupKey} className="flex flex-col gap-2 mb-2">
+              <div
+                className={cn(
+                  "flex items-center justify-between p-3 rounded-2xl cursor-pointer transition-colors select-none shadow-sm group",
+                  isBasicGroup
+                    ? "bg-mirage-100/35 dark:bg-mirage-900/25 opacity-80 hover:opacity-100"
+                    : "bg-mirage-100/50 dark:bg-mirage-900/40 hover:bg-mirage-200/50 dark:hover:bg-mirage-800/60"
                 )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {!isReadOnly && !isBasicGroup && editingTagTitle === null && (
-                  <div className="flex opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={e => {
-                        e.stopPropagation();
-                        openActionWorkshopModal(token.item.id, {
-                          defaultTag: groupKey,
-                          mode: "manage"
-                        });
-                      }}
-                      className="p-1.5 text-mirage-400 hover:text-primary bg-white dark:bg-mirage-950 rounded-full mr-1 shadow-sm"
-                    >
-                      <PlusIcon className="size-4" />
-                    </button>
-                    <button
-                      onClick={e => {
-                        e.stopPropagation();
-                        playClickSound();
-                        setEditingTagTitle({ old: groupKey, new: groupKey });
-                      }}
-                      className="p-1.5 text-mirage-400 hover:text-primary"
-                    >
-                      <Pencil1Icon className="size-4" />
-                    </button>
-                  </div>
-                )}
-                <ChevronDownIcon
-                  className={cn(
-                    "size-5 text-mirage-400 transition-transform",
-                    collapsedTags[groupKey] && "-rotate-90"
-                  )}
-                />
-              </div>
-            </div>
-
-            {!collapsedTags[groupKey] && (
-              <DndContext
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                onDragEnd={e => handleDragEnd(e, groupKey, groupActions)}
+                onClick={() => {
+                  playClickSound();
+                  setCollapsedTags((p) => ({ ...p, [groupKey]: !p[groupKey] }));
+                }}
               >
-                <SortableContext
-                  items={groupActions.map((a: CustomAction) => a.id || "")}
-                  strategy={
-                    viewMode === "grid" ? rectSortingStrategy : verticalListSortingStrategy
-                  }
-                >
+                <div className="flex items-center gap-3">
                   <div
                     className={cn(
-                      viewMode === "grid" ? "grid grid-cols-2 gap-3" : "flex flex-col gap-3"
+                      "w-1.5 h-6 rounded-full",
+                      isBasicGroup ? "bg-mirage-500/50" : "bg-[#bb99ff]/80"
                     )}
-                  >
-                    {groupActions.map((act: CustomAction, index: number) => (
-                      <SortableActionItem
-                        key={act.id || `act-${index}`}
-                        act={act}
-                        viewMode={viewMode}
-                        isReadOnly={isReadOnly || isBasicGroup}
-                        onEdit={(a: CustomAction) =>
-                          openActionWorkshopModal(token.item.id, {
-                            actionId: a.id,
-                            mode: "manage"
-                          })
+                  />
+                  {!isReadOnly &&
+                  !isBasicGroup &&
+                  editingTagTitle !== null &&
+                  editingTagTitle.old === groupKey ? (
+                    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                      <Input
+                        value={editingTagTitle.new}
+                        onChange={(e) =>
+                          setEditingTagTitle({ ...editingTagTitle, new: e.target.value })
                         }
-                        onDelete={handleDeleteAction}
-                        onUpdate={handleUpdateSingleAction}
-                        onToggleHidden={handleToggleActionHidden}
-                        onToggleFormSwitch={handleToggleFormSwitch}
-                        passiveTotals={effectiveStats.passiveTotals}
-                        profBonus={profBonus}
-                        tokenAbilities={effectiveStats.effectiveAbilities}
-                        role={role}
-                        canCastEmbers={canCastEmbers}
+                        className="h-8 text-sm font-bold rounded-full w-32 shadow-inner"
                       />
-                    ))}
-                  </div>
-                </SortableContext>
-              </DndContext>
-            )}
-          </div>
-        );
-      })}
+                      <Button
+                        size="sm"
+                        style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
+                        className="h-8 px-4 text-xs font-bold rounded-full shadow-sm border-none"
+                        onClick={() => {
+                          playClickSound();
+                          handleRenameTag(groupKey, editingTagTitle.new);
+                          setEditingTagTitle(null);
+                        }}
+                      >
+                        儲存
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-[15px] font-bold text-mirage-900 dark:text-mirage-50">
+                        {groupKey}
+                      </h3>
+                      {role === "GM" && !isBasicGroup && (
+                        <button
+                          onClick={(e) => {
+                            playClickSound();
+                            toggleCategoryBatchVisibility(e, groupKey);
+                          }}
+                          aria-label={allHiddenInGroup ? "顯示整組分類" : "隱藏整組分類"}
+                          className={cn(
+                            "inline-flex items-center gap-1 px-2 py-1 rounded-full border transition-all shadow-sm outline-none shrink-0 text-[10px] font-black",
+                            allHiddenInGroup
+                              ? "bg-mirage-100 dark:bg-mirage-800/80 text-mirage-400 border-mirage-200 dark:border-mirage-700"
+                              : someHiddenInGroup
+                              ? "bg-amber-500/15 text-amber-400 border-amber-500/40"
+                              : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/60"
+                          )}
+                        >
+                          {allHiddenInGroup ? (
+                            <EyeClosedIcon className="size-3.5" />
+                          ) : (
+                            <EyeOpenIcon className="size-3.5" />
+                          )}
+                          {someHiddenInGroup && !allHiddenInGroup && (
+                            <span>
+                              {visibleCountInGroup}/{groupActions.length}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!isReadOnly && !isBasicGroup && editingTagTitle === null && (
+                    <div className="flex opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openActionWorkshopModal(token.item.id, {
+                            defaultTag: groupKey,
+                            mode: "manage",
+                          });
+                        }}
+                        className="p-1.5 text-mirage-400 hover:text-primary bg-white dark:bg-mirage-950 rounded-full mr-1 shadow-sm"
+                      >
+                        <PlusIcon className="size-4" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playClickSound();
+                          setEditingTagTitle({ old: groupKey, new: groupKey });
+                        }}
+                        className="p-1.5 text-mirage-400 hover:text-primary"
+                      >
+                        <Pencil1Icon className="size-4" />
+                      </button>
+                    </div>
+                  )}
+                  <ChevronDownIcon
+                    className={cn(
+                      "size-5 text-mirage-400 transition-transform",
+                      collapsedTags[groupKey] && "-rotate-90"
+                    )}
+                  />
+                </div>
+              </div>
+
+              {!collapsedTags[groupKey] && (
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={(e) => handleDragEnd(e, groupKey, groupActions)}
+                >
+                  <SortableContext
+                    items={groupActions.map((a: CustomAction) => a.id || "")}
+                    strategy={
+                      viewMode === "grid" ? rectSortingStrategy : verticalListSortingStrategy
+                    }
+                  >
+                    <div
+                      className={cn(
+                        viewMode === "grid" ? "grid grid-cols-2 gap-3" : "flex flex-col gap-3"
+                      )}
+                    >
+                      {groupActions.map((act: CustomAction, index: number) => (
+                        <SortableActionItem
+                          key={act.id || `act-${index}`}
+                          act={act}
+                          viewMode={viewMode}
+                          isReadOnly={isReadOnly || isBasicGroup}
+                          onEdit={(a: CustomAction) =>
+                            openActionWorkshopModal(token.item.id, {
+                              actionId: a.id,
+                              mode: "manage",
+                            })
+                          }
+                          onDelete={handleDeleteAction}
+                          onUpdate={handleUpdateSingleAction}
+                          onToggleHidden={handleToggleActionHidden}
+                          onToggleFormSwitch={handleToggleFormSwitch}
+                          passiveTotals={effectiveStats.passiveTotals}
+                          profBonus={profBonus}
+                          tokenAbilities={effectiveStats.effectiveAbilities}
+                          role={role}
+                          canCastEmbers={canCastEmbers}
+                        />
+                      ))}
+                    </div>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </div>
+          );
+        })
+      )}
 
       {/* Multi-Form Switch Selection Modal */}
       {formPickerAction && (

@@ -108,6 +108,8 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
   slotStatus,
   exhaustionPenalty = 0,
   canCastEmbers = false,
+  isSpellLocked = false,
+  onLockedAction,
   onEdit,
   onDelete,
   onTogglePrepared,
@@ -396,22 +398,30 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
               type="button"
               onClick={e => {
                 e.stopPropagation();
+                if (isSpellLocked) {
+                  onLockedAction?.();
+                  return;
+                }
                 onOpenCastModal(spell, isUnprepared, isCompletelyDepleted);
               }}
               className={cn(
-                "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border transition-all outline-none cursor-pointer",
-                isSpellActive
-                  ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm hover:brightness-110"
+                "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black border transition-all outline-none",
+                isSpellLocked
+                  ? "bg-mirage-200/70 dark:bg-mirage-800/80 text-mirage-400 border-transparent opacity-55 cursor-not-allowed"
+                  : isSpellActive
+                  ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm hover:brightness-110 cursor-pointer"
                   : isUnprepared || isCompletelyDepleted
-                  ? "bg-mirage-200/70 dark:bg-mirage-800/80 text-mirage-400 border-transparent opacity-60 hover:opacity-85"
+                  ? "bg-mirage-200/70 dark:bg-mirage-800/80 text-mirage-400 border-transparent opacity-60 hover:opacity-85 cursor-pointer"
                   : isUpcastOnly
-                  ? "bg-amber-500/20 text-amber-300 border-amber-400/45 hover:bg-amber-500/30"
-                  : "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm hover:opacity-90"
+                  ? "bg-amber-500/20 text-amber-300 border-amber-400/45 hover:bg-amber-500/30 cursor-pointer"
+                  : "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm hover:opacity-90 cursor-pointer"
               )}
             >
-              {spell.isConcentration && isSpellActive ? <ConcentrationIcon /> : <WandSparkIcon />}
+              {spell.isConcentration && isSpellActive ? <ConcentrationIcon/> : <WandSparkIcon/>}
               <span>
-                {isSpellActive && spell.activeCastLevel
+                {isSpellLocked
+                  ? "已鎖定"
+                  : isSpellActive && spell.activeCastLevel
                   ? `${spell.activeCastLevel}環生效`
                   : isSpellActive
                   ? "專注中"
@@ -428,7 +438,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
               content={
                 <div className="flex flex-col gap-1">
                   <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
-                    <span>法術命中明細</span>
+                    <span>法術命中</span>
                     <span className="font-mono">{formatModifier(totalHit)}</span>
                   </div>
                   {spellHitBreakdown.map((item, idx) => (
@@ -444,22 +454,31 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 <button
                   onClick={e => {
                     e.stopPropagation();
+                    if (isSpellLocked) {
+                      onLockedAction?.();
+                      return;
+                    }
                     playClickSound();
                     rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
                   }}
-                  className="inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none"
+                  className={cn(
+                    "inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 shadow-sm transition-all outline-none",
+                    isSpellLocked
+                      ? "opacity-45 grayscale cursor-not-allowed"
+                      : "cursor-pointer hover:brightness-110 hover:-translate-y-0.5"
+                  )}
                 >
-                  <HitBadgeIcon />
+                  <HitBadgeIcon/>
                   <span>{formatModifier(totalHit)}</span>
                 </button>
               ) : (
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 bg-sky-100/70 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-sky-300/60 dark:border-sky-400/25",
-                    shouldDimContent && "opacity-40 grayscale"
+                    (shouldDimContent || isSpellLocked) && "opacity-40 grayscale"
                   )}
                 >
-                  <HitBadgeIcon />
+                  <HitBadgeIcon/>
                   <span>{formatModifier(totalHit)}</span>
                 </span>
               )}
@@ -477,7 +496,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                       spell.isHealing ? "text-emerald-400" : "text-rose-400"
                     )}
                   >
-                    <span>{spell.isHealing ? "治療骰數明細" : "傷害骰數明細"}</span>
+                    <span>{spell.isHealing ? "治療骰數" : "傷害骰數"}</span>
                     <span className="font-mono">{damageLabel}</span>
                   </div>
                   {spellDmgBreakdown.map((item, idx) => (
@@ -499,6 +518,10 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 <button
                   onClick={e => {
                     e.stopPropagation();
+                    if (isSpellLocked) {
+                      onLockedAction?.();
+                      return;
+                    }
                     playClickSound();
                     rollDice(
                       scaledDice || "1d6",
@@ -507,13 +530,16 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                     );
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border cursor-pointer hover:brightness-110 shadow-sm transition-all hover:-translate-y-0.5 outline-none",
+                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border shadow-sm transition-all outline-none",
                     spell.isHealing
                       ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-400/40"
-                      : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40"
+                      : "bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-400/40",
+                    isSpellLocked
+                      ? "opacity-45 grayscale cursor-not-allowed"
+                      : "cursor-pointer hover:brightness-110 hover:-translate-y-0.5"
                   )}
                 >
-                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  {spell.isHealing ? <HealBadgeIcon/> : <DamageBadgeIcon/>}
                   <span>{damageLabel}</span>
                   {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
                     <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
@@ -526,10 +552,10 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                     spell.isHealing
                       ? "bg-emerald-100/70 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-300/60 dark:border-emerald-400/25"
                       : "bg-rose-100/70 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-300/60 dark:border-rose-400/25",
-                    shouldDimContent && "opacity-40 grayscale"
+                    (shouldDimContent || isSpellLocked) && "opacity-40 grayscale"
                   )}
                 >
-                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+                  {spell.isHealing ? <HealBadgeIcon/> : <DamageBadgeIcon/>}
                   <span>{damageLabel}</span>
                   {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
                     <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
@@ -557,7 +583,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 shouldDimContent && "opacity-40"
               )}
             >
-              <RangeTargetIcon className="size-3 text-emerald-400" />
+              <RangeTargetIcon className="size-3 text-emerald-400"/>
               <span>{spell.range}</span>
             </span>
           )}
@@ -579,14 +605,20 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
               type="button"
               onClick={e => {
                 e.stopPropagation();
+                if (!spell.isBuffActive && isSpellLocked) {
+                  onLockedAction?.();
+                  return;
+                }
                 playClickSound();
                 onToggleBuff(spell);
               }}
               className={cn(
-                "px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer outline-none",
-                spell.isBuffActive
-                  ? "bg-indigo-500/25 text-indigo-300 border-indigo-400/50"
-                  : "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent"
+                "px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all outline-none",
+                !spell.isBuffActive && isSpellLocked
+                  ? "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent opacity-45 cursor-not-allowed"
+                  : spell.isBuffActive
+                  ? "bg-indigo-500/25 text-indigo-300 border-indigo-400/50 cursor-pointer"
+                  : "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent cursor-pointer"
               )}
             >
               {spell.isBuffActive ? "增益中" : "增益"}
@@ -598,10 +630,17 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
               type="button"
               onClick={e => {
                 e.stopPropagation();
+                if (isSpellLocked) {
+                  onLockedAction?.();
+                  return;
+                }
                 playClickSound();
                 castEmbersSpell(spell.embersId, spell.embersVariants || {});
               }}
-              className="px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-500/15 text-orange-300 border border-orange-400/35 hover:bg-orange-500/25 outline-none"
+              className={cn(
+                "px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-500/15 text-orange-300 border border-orange-400/35 outline-none",
+                isSpellLocked ? "opacity-40 grayscale cursor-not-allowed" : "hover:bg-orange-500/25"
+              )}
             >
               特效
             </button>
@@ -761,6 +800,15 @@ export default function SpellsTab() {
   const preparedCantripCount = unifiedSpells.filter(
     s => s.level === 0 && (s.preparedState || "prepared") === "prepared"
   ).length;
+  const leveledExcess = maxPrepared > 0 ? Math.max(0, preparedCount - maxPrepared) : 0;
+  const cantripExcess = maxCantrips > 0 ? Math.max(0, preparedCantripCount - maxCantrips) : 0;
+  const isOverSpellLimit = !isReadOnly && (leveledExcess > 0 || cantripExcess > 0);
+  const overLimitParts: string[] = [];
+  if (leveledExcess > 0) overLimitParts.push(`${leveledExcess} 首法術`);
+  if (cantripExcess > 0) overLimitParts.push(`${cantripExcess} 首戲法`);
+  const overLimitMessage = isOverSpellLimit
+    ? `超出記憶上限，請先移出 ${overLimitParts.join("、")} 才能施法`
+    : "";
 
   const concentratingSpell = unifiedSpells.find(s => s.isConcentration && s.isConcentrating);
   const conSaveBonus =
@@ -1011,6 +1059,10 @@ export default function SpellsTab() {
     isUnpreparedCard?: boolean,
     isCompletelyDepletedCard?: boolean
   ) => {
+    if (isOverSpellLimit) {
+      showFailBanner(overLimitMessage);
+      return;
+    }
     if (isUnpreparedCard) {
       showFailBanner("尚未記憶此法術");
       return;
@@ -1068,6 +1120,11 @@ export default function SpellsTab() {
   // Stage 1 confirmation: deduct resource and switch to Stage 2 roll deck
   const handleConfirmCast = async () => {
     if (!castModalState) return;
+    if (isOverSpellLimit) {
+      showFailBanner(overLimitMessage);
+      setCastModalState(null);
+      return;
+    }
     const { spell, selectedLevel, selectedSource } = castModalState;
 
     if (selectedSource === "slot" && (token.spellSlots[selectedLevel]?.current || 0) <= 0) {
@@ -1509,7 +1566,7 @@ export default function SpellsTab() {
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
-                      <span>法術豁免 DC 明細</span>
+                      <span>法術豁免 DC </span>
                       <span className="font-mono">{spellSaveDc}</span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-bold">
@@ -1540,7 +1597,7 @@ export default function SpellsTab() {
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
-                      <span>法術攻擊明細</span>
+                      <span>法術攻擊</span>
                       <span className="font-mono">{formatModifier(spellAttackBonus)}</span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-bold">
@@ -1568,10 +1625,20 @@ export default function SpellsTab() {
                   <span className={cn("text-[10px] font-bold", statTheme.text)}>法術攻擊</span>
                   <button
                     onClick={() => {
+                      if (isOverSpellLimit) {
+                        showFailBanner(overLimitMessage);
+                        return;
+                      }
                       playClickSound();
                       rollDice("1d20", spellAttackBonus, "法術攻擊");
                     }}
-                    className={cn("text-xl font-black hover:scale-125 transition-all outline-none cursor-pointer", statTheme.value)}
+                    className={cn(
+                      "text-xl font-black transition-all outline-none",
+                      isOverSpellLimit
+                        ? "opacity-40 grayscale cursor-not-allowed"
+                        : "hover:scale-125 cursor-pointer",
+                      statTheme.value
+                    )}
                   >
                     {formatModifier(spellAttackBonus)}
                   </button>
@@ -1588,7 +1655,7 @@ export default function SpellsTab() {
               onClick={openPrepSettingsModal}
               className={cn(
                 "px-2.5 py-1.5 rounded-full border transition-all outline-none flex items-center gap-1.5",
-                maxPrepared > 0 && preparedCount > maxPrepared
+                isOverSpellLimit
                   ? "bg-rose-500/15 border-rose-400/50 text-rose-400"
                   : "bg-black/5 dark:bg-black/25 border-transparent hover:border-[#bb99ff]/40"
               )}
@@ -1641,6 +1708,26 @@ export default function SpellsTab() {
           </div>
         )}
       </div>
+
+      {/* Over-limit lock warning banner with quick spellbook button */}
+      {isOverSpellLimit && (
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/50 text-rose-300 shadow-sm animate-in fade-in">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="text-xs font-black">已鎖定施法・超出記憶上限</span>
+            <span className="text-[11px] font-bold text-rose-200/90">
+              請先點擊卡片書籤或開啟法術書移出 {overLimitParts.join("、")}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => openSpellbookModal(token.item.id)}
+            className="h-8 px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-black shrink-0 inline-flex items-center gap-1 shadow-sm transition-colors outline-none"
+          >
+            <BookOpenIcon className="size-3.5" />
+            <span>整理法術書</span>
+          </button>
+        </div>
+      )}
 
       {/* Spell slots and pact magic tracker */}
       {levelFilter === "all" && (
