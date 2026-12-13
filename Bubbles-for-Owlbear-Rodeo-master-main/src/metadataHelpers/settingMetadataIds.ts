@@ -9,7 +9,8 @@ export type SettingMetadataId =
   | "allow-player-embers"
   | "require-player-claim"
   | "auto-conc-prompt"
-  | "auto-spellbook-rest";
+  | "auto-spellbook-rest"
+  | "ignore-encumbrance";
 
 export const OFFSET_METADATA_ID: SettingMetadataId = "offset";
 export const BAR_AT_TOP_METADATA_ID: SettingMetadataId = "bar-at-top";
@@ -23,3 +24,4 @@ export const ALLOW_PLAYER_EMBERS_METADATA_ID: SettingMetadataId = "allow-player-
 export const REQUIRE_PLAYER_CLAIM_METADATA_ID: SettingMetadataId = "require-player-claim";
 export const AUTO_CONC_PROMPT_METADATA_ID: SettingMetadataId = "auto-conc-prompt";
 export const AUTO_SPELLBOOK_REST_METADATA_ID: SettingMetadataId = "auto-spellbook-rest";
+export const IGNORE_ENCUMBRANCE_METADATA_ID: SettingMetadataId = "ignore-encumbrance";

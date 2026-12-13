@@ -23,7 +23,6 @@ export type BonusTargetType =
   | "cha_save"
   | "all_skills"
   | "skill";
-
 export interface PassiveBonusRule {
   id: string;
   target: BonusTargetType;
@@ -31,6 +30,7 @@ export interface PassiveBonusRule {
   value: number;
   extraDice?: string;
   grantAdvantage?: boolean;
+  rollMode?: "none" | "advantage" | "disadvantage";
 }
 
 export interface FormActionEntry {
@@ -46,7 +46,15 @@ export interface FormActionEntry {
   description?: string;
 }
 
+export type CreatureSize = "tiny" | "small" | "medium" | "large" | "huge" | "gargantuan";
+
 export interface CharacterTraitsConfig {
+  species?: string;
+  className?: string;
+  subclassName?: string;
+  jackOfAllTrades?: boolean;
+  size?: CreatureSize;
+  powerfulBuild?: boolean;
   walkSpeed?: number;
   flySpeed?: number;
   swimSpeed?: number;
@@ -62,11 +70,17 @@ export interface CharacterTraitsConfig {
   conditionImmunities?: string[];
   languages?: string;
   proficiencies?: string;
+  proficienciesConfigured?: boolean;
+  weaponProficiencies?: string[];
+  customWeaponProficiencies?: string;
+  armorProficiencies?: string[];
+  toolProficiencies?: string[];
 }
 
 export interface FormSwitchConfig {
   id?: string;
   formName?: string;
+  formTheme?: string;
   tokenImageUrl?: string;
   tokenImageData?: any;
   tokenGridData?: any;
@@ -95,7 +109,21 @@ export interface FormSwitchConfig {
   conditionImmunities?: string[];
   extraActions?: FormActionEntry[];
 }
-
+export interface ActionSubMode {
+  id: string;
+  label: string;
+  modeKind: "alt" | "extra";
+  effectKind?: "damage" | "heal" | "temp_hp";
+  hasHit?: boolean;
+  weaponStat?: "str" | "dex" | "con" | "int" | "wis" | "cha" | "finesse" | "none";
+  isProficient?: boolean;
+  addModToDamage?: boolean;
+  levelBonusMode?: "none" | "level" | "half_level";
+  dice: string;
+  flatBonus?: number;
+  damageType?: string;
+  note?: string;
+}
 export interface CustomAction {
   id: string;
   name: string;
@@ -109,7 +137,11 @@ export interface CustomAction {
   hasHit?: boolean;
   hasDamage?: boolean;
   hasRestTracker: boolean;
-  restType?: "short" | "long";
+  restType?: "short" | "long" | "none";
+  shortRestRecovery?: "full" | "half" | "one" | "custom" | "none";
+  shortRestRecoveryAmount?: number;
+  longRestRecovery?: "full" | "custom" | "dice" | "none";
+  longRestRecoveryAmount?: string;
   restMaxMode?: "fixed" | "pb";
   restMax?: number;
   restCurrent?: number;
@@ -129,13 +161,22 @@ export interface CustomAction {
   flatBonus?: number;
   bonusTarget?: "both" | "hit" | "damage";
   hasSaveDc?: boolean;
+  saveKind?: "save" | "ability_check" | "skill_check";
   saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  saveSkill?: string;
   saveDcMode?: "formula" | "fixed";
   saveDcAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
   saveDcFixed?: number;
   saveHalfOnSuccess?: boolean;
   appliedConditions?: string[];
   targetEffect?: "none" | "heal" | "temp_hp" | "damage";
+  levelBonusMode?: "none" | "level" | "half_level";
+  extraModes?: ActionSubMode[];
+  range?: string;
+  areaShape?: "none" | "sphere" | "cone" | "line" | "cube" | "cylinder" | "emanation";
+  areaSize?: string;
+  duration?: string;
+  isConcentration?: boolean;
   linkedInventoryId?: string;
   consumeLinkedItem?: boolean;
   isPassiveActive?: boolean;
@@ -205,7 +246,9 @@ export interface CustomSpell {
   upcastNote?: string;
 
   hasSaveDc?: boolean;
+  saveKind?: "save" | "ability_check" | "skill_check";
   saveAbility?: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  saveSkill?: string;
   saveHalfOnSuccess?: boolean;
   appliedConditions?: string[];
 
@@ -228,6 +271,7 @@ export interface CustomSpell {
 
   isBuffActive?: boolean;
   passiveBonuses?: PassiveBonusRule[];
+  linkedInventoryId?: string;
 }
 export type ItemMainType = "gear" | "weapon" | "armor" | "shield" | "consumable" | "magic";
 
@@ -244,6 +288,7 @@ export interface InventoryItem {
   itemType?: ItemMainType;
   requiresAttunement?: boolean;
   isAttuned?: boolean;
+  isExtradimensional?: boolean;
   weaponCategory?: "simple_melee" | "simple_ranged" | "martial_melee" | "martial_ranged";
   weaponStat?: "str" | "dex" | "finesse" | "int" | "wis" | "cha" | "none";
   isProficient?: boolean;

@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
+import { createPortal } from "react-dom";
+import { stripRichTextFormatting } from "../RichTextSystem";
 import {
   PlusIcon,
   ChevronDownIcon,
@@ -42,11 +44,14 @@ import {
   playRemoveSound,
   playRippingSound,
   playFailToCastSound,
+  playHealingSound,
   handleNumberWheel,
   castEmbersSpell,
   computeEffectiveStats,
   getSpellCastingBadge,
+  getShortCastingLabel,
   getScaledSpellDice,
+  doubleDiceExpression,
   getUnifiedSpells,
   computePreparedSpellLimit,
   openSpellWorkshopModal,
@@ -61,12 +66,16 @@ import {
   WandSparkIcon,
   ConcentrationIcon,
   RangeTargetIcon,
+  SparklesStarIcon,
   SettingsSliderIcon,
   BookOpenIcon,
   readShardedMetadataArray,
   saveCompactMetadataArray,
   upsertCompactMetadataItem,
-  removeCompactMetadataItem
+  removeCompactMetadataItem,
+  extractLinkedStatuses,
+  analyzeConditionImpacts,
+  formatTargetDcInfo
 } from "../SheetComponents";
 import { CroppedImage, LightboxOverlay } from "../ImageCropper";
 import { rollDice } from "../diceLink";
@@ -83,7 +92,8 @@ import {
   DAMAGE_TYPES,
   ABILITY_NAMES,
   CONDITIONS_2024,
-  SPELL_CASTING_TIME_LABELS
+  AOE_SHAPES,
+  evaluateEquippedArmorStatus
 } from "@/constants/dndSettings";
 
 const QUICK_CASTING_FILTERS = [
@@ -121,6 +131,21 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
   const [detailOpen, setDetailOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [hitAdvMenuOpen, setHitAdvMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!hitAdvMenuOpen) return;
+    const closeMenu = () => setHitAdvMenuOpen(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHitAdvMenuOpen(false);
+    };
+    window.addEventListener("mousedown", closeMenu);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", closeMenu);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [hitAdvMenuOpen]);
 
   const style: React.CSSProperties = {
     transform: CSS.Translate.toString(transform),
@@ -210,6 +235,11 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
     });
   }
 
+  const compParts: string[] = [];
+  if (spell.hasVerbal) compParts.push("聲音");
+  if (spell.hasSomatic) compParts.push("手勢");
+  if (spell.materials) compParts.push(`材料：${spell.materials}`);
+
   const isCantrip = spell.level === 0;
   const prepState = spell.preparedState || "prepared";
   const isUnprepared = prepState === "unprepared";
@@ -225,6 +255,16 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
   const isCompletelyDepleted = slotStatus === "depleted" && !isSpellActive;
   const isUpcastOnly = slotStatus === "upcast_only" && !isSpellActive;
   const shouldDimContent = isUnprepared || isCompletelyDepleted;
+
+  const hasSpellMetaInfo = Boolean(
+    spell.range ||
+      (spell.areaShape && spell.areaShape !== "none") ||
+      spell.duration ||
+      spell.isConcentration ||
+      spell.isRitual ||
+      compParts.length > 0 ||
+      (spell.appliedConditions && spell.appliedConditions.length > 0)
+  );
 
   return (
     <>
@@ -264,25 +304,18 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
           isGrid ? "h-full" : ""
         )}
       >
-        {/* Grimoire left dual-tone mana spine */}
         {frameStyle === "grimoire" && !shouldDimContent && (
           <div className={cn("absolute left-0 top-0 bottom-0 w-1", statTheme.bar)} />
         )}
-
-        {/* Runic subtle corner pips */}
         {frameStyle === "runic" && !shouldDimContent && (
           <>
             <span className={cn("absolute top-1.5 left-1.5 w-1 h-1 rounded-full opacity-75", statTheme.orb)} />
             <span className={cn("absolute bottom-1.5 right-1.5 w-1 h-1 rounded-full opacity-75", statTheme.orb)} />
           </>
         )}
-
-        {/* Astral top glowing aurora bar */}
         {frameStyle === "astral" && !shouldDimContent && (
           <div className={cn("absolute top-0 left-6 right-6 h-0.5 rounded-full opacity-90", statTheme.orb)} />
         )}
-
-        {/* Crystal faceted bottom prism edge and corner diamond */}
         {frameStyle === "crystal" && !shouldDimContent && (
           <>
             <div className={cn("absolute bottom-0 left-0 right-0 h-1 opacity-80", statTheme.orb)} />
@@ -290,7 +323,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
           </>
         )}
 
-        {/* Layer 1: Full-width title header */}
+        {/* Layer 1: Streamlined Header */}
         <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5 relative group/spheader">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             {isHiddenCard && <EyeClosedIcon className="size-3.5 text-mirage-400 shrink-0" />}
@@ -317,7 +350,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
             )}
             <span
               className={cn(
-                "font-bold text-[17px] text-mirage-900 dark:text-mirage-50 truncate transition-opacity",
+                "font-bold text-[16px] text-mirage-900 dark:text-mirage-50 truncate transition-opacity",
                 shouldDimContent && "opacity-45 grayscale"
               )}
             >
@@ -332,8 +365,8 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
             )}
           >
             {spell.castingTime && (
-              <span className={cn("text-[11px] px-2 py-0.5 rounded-full font-bold", getSpellCastingBadge(spell.castingTime))}>
-                {SPELL_CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
+              <span className={cn("text-[10.5px] px-2 py-0.2 rounded-full font-bold", getSpellCastingBadge(spell.castingTime))}>
+                {getShortCastingLabel(spell.castingTime)}
               </span>
             )}
           </div>
@@ -352,7 +385,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                   }}
                   aria-label={isHiddenCard ? "對玩家顯示" : "對玩家隱藏"}
                   className={cn(
-                    "p-1 outline-none transition-colors",
+                    "p-1 rounded-full outline-none transition-colors",
                     isHiddenCard ? "text-amber-400 hover:text-emerald-400" : "text-emerald-400 hover:text-mirage-400"
                   )}
                 >
@@ -365,7 +398,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                   onEdit(spell);
                 }}
                 aria-label="編輯法術"
-                className="p-1 text-mirage-400 hover:text-primary outline-none"
+                className="p-1 rounded-full text-mirage-400 hover:text-primary outline-none"
               >
                 <Pencil1Icon className="size-3.5" />
               </button>
@@ -380,7 +413,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                   }
                 }}
                 aria-label="刪除法術"
-                className={cn("p-1 outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
+                className={cn("p-1 rounded-full outline-none transition-colors", confirmDelete ? "text-red-500" : "text-mirage-400 hover:text-red-500")}
               >
                 {confirmDelete ? <Cross2Icon className="size-3.5" /> : <TrashIcon className="size-3.5" />}
               </button>
@@ -388,7 +421,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
           )}
         </div>
 
-        {/* Layer 2: Cast button and reference pills with breakdown tooltips */}
+        {/* Layer 2: Streamlined Core Cast / Roll Pills + Folded Micro-Icons */}
         <div
           onPointerDown={e => e.stopPropagation()}
           className="px-3 pb-2 flex flex-wrap gap-1.5 items-center"
@@ -417,72 +450,121 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                   : "bg-[#bb99ff] text-slate-950 border-[#bb99ff] shadow-sm hover:opacity-90 cursor-pointer"
               )}
             >
-              {spell.isConcentration && isSpellActive ? <ConcentrationIcon/> : <WandSparkIcon/>}
+              {spell.isConcentration && isSpellActive ? <ConcentrationIcon /> : <WandSparkIcon />}
               <span>
                 {isSpellLocked
-                  ? "已鎖定"
+                  ? "鎖定"
                   : isSpellActive && spell.activeCastLevel
-                  ? `${spell.activeCastLevel}環生效`
+                  ? `${spell.activeCastLevel}環`
                   : isSpellActive
                   ? "專注中"
                   : isUpcastOnly
-                  ? "升環施放"
+                  ? "升環"
                   : "施放"}
               </span>
             </button>
           )}
 
           {showHit && (
-            <FloatingHoverCard
-              cardWidth={210}
-              content={
-                <div className="flex flex-col gap-1">
-                  <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
-                    <span>法術命中</span>
-                    <span className="font-mono">{formatModifier(totalHit)}</span>
-                  </div>
-                  {spellHitBreakdown.map((item, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
-                      <span className="text-gray-300 truncate">{item.label}</span>
-                      <span className="text-white font-mono shrink-0">{item.detail}</span>
+            <div className="relative inline-flex items-center">
+              <FloatingHoverCard
+                cardWidth={210}
+                content={
+                  <div className="flex flex-col gap-1">
+                    <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                      <span>法術命中</span>
+                      <span className="font-mono">{formatModifier(totalHit)}</span>
                     </div>
-                  ))}
+                    {spellHitBreakdown.map((item, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                        <span className="text-gray-300 truncate">{item.label}</span>
+                        <span className="text-white font-mono shrink-0">{item.detail}</span>
+                      </div>
+                    ))}
+                    {isCantrip && (
+                      <div className="text-[10px] text-gray-400 pt-1 border-t border-white/10">
+                        右鍵可選擇優勢或劣勢擲骰
+                      </div>
+                    )}
+                  </div>
+                }
+              >
+                {isCantrip ? (
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      if (isSpellLocked) {
+                        onLockedAction?.();
+                        return;
+                      }
+                      playClickSound();
+                      setHitAdvMenuOpen(false);
+                      rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
+                    }}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (isSpellLocked) {
+                        onLockedAction?.();
+                        return;
+                      }
+                      playClickSound();
+                      setHitAdvMenuOpen(prev => !prev);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 shadow-sm transition-all outline-none",
+                      isSpellLocked
+                        ? "opacity-45 grayscale cursor-not-allowed"
+                        : "cursor-pointer hover:brightness-110 hover:-translate-y-0.5"
+                    )}
+                  >
+                    <HitBadgeIcon />
+                    <span>{formatModifier(totalHit)}</span>
+                  </button>
+                ) : (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 bg-sky-100/70 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-sky-300/60 dark:border-sky-400/25",
+                      (shouldDimContent || isSpellLocked) && "opacity-40 grayscale"
+                    )}
+                  >
+                    <HitBadgeIcon />
+                    <span>{formatModifier(totalHit)}</span>
+                  </span>
+                )}
+              </FloatingHoverCard>
+
+              {isCantrip && hitAdvMenuOpen && (
+                <div
+                  onMouseDown={e => e.stopPropagation()}
+                  onClick={e => e.stopPropagation()}
+                  className="absolute left-0 top-full mt-1 z-40 flex items-center gap-1 p-1 rounded-full bg-[#232739] border border-[#bb99ff]/50 shadow-xl animate-in fade-in zoom-in-95"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setHitAdvMenuOpen(false);
+                      rollDice("1d20", totalHit, `${spell.name}法術攻擊`, undefined, "ADVANTAGE");
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 text-[10.5px] font-black outline-none whitespace-nowrap"
+                  >
+                    優勢
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setHitAdvMenuOpen(false);
+                      rollDice("1d20", totalHit, `${spell.name}法術攻擊`, undefined, "DISADVANTAGE");
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-rose-500/25 hover:bg-rose-500/40 text-rose-300 text-[10.5px] font-black outline-none whitespace-nowrap"
+                  >
+                    劣勢
+                  </button>
                 </div>
-              }
-            >
-              {isCantrip ? (
-                <button
-                  onClick={e => {
-                    e.stopPropagation();
-                    if (isSpellLocked) {
-                      onLockedAction?.();
-                      return;
-                    }
-                    playClickSound();
-                    rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1 bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-[12px] font-black border border-sky-300 dark:border-sky-400/40 shadow-sm transition-all outline-none",
-                    isSpellLocked
-                      ? "opacity-45 grayscale cursor-not-allowed"
-                      : "cursor-pointer hover:brightness-110 hover:-translate-y-0.5"
-                  )}
-                >
-                  <HitBadgeIcon/>
-                  <span>{formatModifier(totalHit)}</span>
-                </button>
-              ) : (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 bg-sky-100/70 dark:bg-sky-500/15 text-sky-800 dark:text-sky-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-sky-300/60 dark:border-sky-400/25",
-                    (shouldDimContent || isSpellLocked) && "opacity-40 grayscale"
-                  )}
-                >
-                  <HitBadgeIcon/>
-                  <span>{formatModifier(totalHit)}</span>
-                </span>
               )}
-            </FloatingHoverCard>
+            </div>
           )}
 
           {showDamage && damageLabel && (
@@ -511,6 +593,11 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                       <span className="text-rose-300">{DAMAGE_TYPES[spell.damageType]}</span>
                     </div>
                   )}
+                  {isCantrip && !spell.isHealing && scaledDice && (
+                    <div className="text-[10px] text-amber-300 pt-1 border-t border-white/10">
+                      右鍵直接擲重擊雙倍骰 {doubleDiceExpression(scaledDice)}
+                    </div>
+                  )}
                 </div>
               }
             >
@@ -522,12 +609,20 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                       onLockedAction?.();
                       return;
                     }
-                    playClickSound();
+                    if (spell.isHealing) playHealingSound();
+                    else playClickSound();
                     rollDice(
                       scaledDice || "1d6",
                       dmgFlat,
                       spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
                     );
+                  }}
+                  onContextMenu={e => {
+                    if (spell.isHealing || !scaledDice || isSpellLocked) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    playClickSound();
+                    rollDice(doubleDiceExpression(scaledDice), dmgFlat, `${spell.name}重擊`);
                   }}
                   className={cn(
                     "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[12px] font-black border shadow-sm transition-all outline-none",
@@ -539,7 +634,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                       : "cursor-pointer hover:brightness-110 hover:-translate-y-0.5"
                   )}
                 >
-                  {spell.isHealing ? <HealBadgeIcon/> : <DamageBadgeIcon/>}
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
                   <span>{damageLabel}</span>
                   {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
                     <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
@@ -555,49 +650,115 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                     (shouldDimContent || isSpellLocked) && "opacity-40 grayscale"
                   )}
                 >
-                  {spell.isHealing ? <HealBadgeIcon/> : <DamageBadgeIcon/>}
+                  {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
                   <span>{damageLabel}</span>
-                  {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
-                    <span className="opacity-85 font-bold">{DAMAGE_TYPES[spell.damageType]}</span>
-                  )}
                 </span>
               )}
             </FloatingHoverCard>
           )}
 
-          {spell.hasSaveDc && (
-            <span
-              className={cn(
-                "bg-violet-100/80 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200 px-2 py-0.5 rounded-full text-[11px] font-black border border-violet-300/60 dark:border-violet-400/25",
-                shouldDimContent && "opacity-40 grayscale"
-              )}
-            >
-              DC {saveDc} {ABILITY_NAMES[(spell.saveAbility || "dex") as keyof typeof ABILITY_NAMES]}
-            </span>
-          )}
+          {/* Compact Save or Check DC indicator */}
+          {spell.hasSaveDc && (() => {
+            const dcInfo = formatTargetDcInfo(saveDc, spell);
+            return (
+              <FloatingHoverCard
+                cardWidth={195}
+                content={
+                  <div className="flex flex-col gap-0.5 text-[11px] font-bold">
+                    <div className="font-black text-[#bb99ff]">{dcInfo.title}</div>
+                    <div className="text-gray-300">{dcInfo.subtitle}</div>
+                  </div>
+                }
+              >
+                <span
+                  className={cn(
+                    "bg-violet-100/80 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200 px-2 py-0.5 rounded-full text-[10.5px] font-black border border-violet-300/60 dark:border-violet-400/25",
+                    shouldDimContent && "opacity-40 grayscale"
+                  )}
+                >
+                  DC {saveDc}
+                </span>
+              </FloatingHoverCard>
+            );
+          })()}
 
-          {spell.range && (
-            <span
-              className={cn(
-                "inline-flex items-center gap-0.5 text-[11px] font-bold text-mirage-500 dark:text-mirage-400 px-1",
-                shouldDimContent && "opacity-40"
-              )}
-            >
-              <RangeTargetIcon className="size-3 text-emerald-400"/>
-              <span>{spell.range}</span>
-            </span>
-          )}
-
-          {spell.isRitual && (
-            <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/15 text-cyan-400 border border-cyan-400/30", isUnprepared && "opacity-40")}>
-              儀式
-            </span>
-          )}
-
+          {/* Free Cast compact indicator */}
           {freeCastMax > 0 && (
-            <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-400/30", isUnprepared && "opacity-40")}>
-              免費 {freeCastCurrent}/{freeCastMax}
+            <span
+              className={cn(
+                "px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/15 text-amber-500 dark:text-amber-300 border border-amber-400/30",
+                isUnprepared && "opacity-40"
+              )}
+            >
+              免 {freeCastCurrent}/{freeCastMax}
             </span>
+          )}
+
+          {/* Consolidated Spell Metadata Micro-Icon (Range, Area, Duration, V/S/M, Ritual, Concentration, Conditions) */}
+          {hasSpellMetaInfo && (
+            <FloatingHoverCard
+              cardWidth={225}
+              content={
+                <div className="flex flex-col gap-1 text-[11px]">
+                  {spell.range && (
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span className="text-gray-400">距離</span>
+                      <span className="text-emerald-300">{spell.range}</span>
+                    </div>
+                  )}
+                  {spell.areaShape && spell.areaShape !== "none" && (
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span className="text-gray-400">範圍</span>
+                      <span className="text-amber-300">
+                        {AOE_SHAPES[spell.areaShape]} {spell.areaSize || ""}
+                      </span>
+                    </div>
+                  )}
+                  {(spell.duration || spell.isConcentration) && (
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span className="text-gray-400">持續</span>
+                      <span className="text-sky-300">
+                        {spell.isConcentration ? "專注・" : ""}
+                        {spell.duration || "瞬間"}
+                      </span>
+                    </div>
+                  )}
+                  {spell.isRitual && (
+                    <div className="text-cyan-300 font-black">支援儀式施法</div>
+                  )}
+                  {compParts.length > 0 && (
+                    <div className="pt-1 border-t border-white/10 text-gray-300 font-bold break-words">
+                      要素：{compParts.join("、")}
+                    </div>
+                  )}
+                  {spell.appliedConditions && spell.appliedConditions.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                      {spell.appliedConditions.map((cid: string) => (
+                        <span
+                          key={cid}
+                          className="px-2 py-0.2 rounded-full bg-rose-500/20 text-rose-200 text-[10px] font-black"
+                        >
+                          {CONDITIONS_2024[cid] || cid}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              }
+            >
+              <span
+                className={cn(
+                  "h-6 px-1.5 rounded-full bg-mirage-100 dark:bg-white/10 inline-flex items-center gap-1 border border-mirage-200 dark:border-white/15",
+                  shouldDimContent && "opacity-40"
+                )}
+              >
+                {spell.isConcentration && <ConcentrationIcon className="size-3 text-amber-400" />}
+                {spell.isRitual && <SparklesStarIcon className="size-3 text-cyan-400" />}
+                {!spell.isConcentration && !spell.isRitual && (
+                  <RangeTargetIcon className="size-3 text-emerald-400" />
+                )}
+              </span>
+            </FloatingHoverCard>
           )}
 
           {!isReadOnly && !spell.isConcentration && hasBuffBonuses && !isUnprepared && (
@@ -613,7 +774,7 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 onToggleBuff(spell);
               }}
               className={cn(
-                "px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all outline-none",
+                "px-2 py-0.5 rounded-full text-[10px] font-black border transition-all outline-none",
                 !spell.isBuffActive && isSpellLocked
                   ? "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent opacity-45 cursor-not-allowed"
                   : spell.isBuffActive
@@ -637,17 +798,18 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 playClickSound();
                 castEmbersSpell(spell.embersId, spell.embersVariants || {});
               }}
+              title="施放特效"
               className={cn(
-                "px-2 py-0.5 rounded-full text-[10px] font-black bg-orange-500/15 text-orange-300 border border-orange-400/35 outline-none",
+                "w-6 h-6 rounded-full bg-orange-500/15 text-orange-400 border border-orange-400/35 inline-flex items-center justify-center outline-none",
                 isSpellLocked ? "opacity-40 grayscale cursor-not-allowed" : "hover:bg-orange-500/25"
               )}
             >
-              特效
+              <WandSparkIcon className="size-3" />
             </button>
           )}
         </div>
 
-        {/* Layer 3: Non-clickable thumbnail and description */}
+        {/* Layer 3: Non-clickable thumbnail and clean description preview */}
         {(spell.imageUrl || spell.description) && (
           <div className={cn("px-3 pb-3 flex items-start gap-2.5 flex-grow transition-opacity", shouldDimContent && "opacity-35 grayscale")}>
             {spell.imageUrl && (
@@ -655,46 +817,47 @@ const SortableSpellCard = React.memo(function SortableSpellCard({
                 src={spell.imageUrl}
                 alt={spell.name}
                 crop={spell.imageCrop}
-                containerClassName="w-11 h-11 rounded-xl shrink-0 border border-mirage-200 dark:border-white/15 bg-black/25 pointer-events-none"
+                containerClassName="w-10 h-10 rounded-xl shrink-0 border border-mirage-200 dark:border-white/15 bg-black/25 pointer-events-none"
               />
             )}
             {spell.description && (
-              <div className="flex-1 min-w-0 text-[13px] font-normal text-mirage-600 dark:text-mirage-300 leading-relaxed line-clamp-2 break-words">
-                {spell.description}
+              <div className="flex-1 min-w-0 text-[12.5px] font-normal text-mirage-600 dark:text-mirage-300 leading-relaxed line-clamp-2 break-words">
+                {stripRichTextFormatting(spell.description)}
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Spell detail inspection modal */}
-      {detailOpen && (
-        <div
-          onClick={() => setDetailOpen(false)}
-          className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-full max-w-[400px] max-h-[84vh] flex flex-col animate-in zoom-in-95 duration-150"
-          >
+      {/* Full-page spell detail view */}
+      {detailOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[180] flex flex-col bg-mirage-50 dark:bg-mirage-950 animate-in fade-in duration-150">
             <SpellDetailContent
               spell={spell}
               charLevel={token.level || 1}
               profBonus={profBonus}
               tokenAbilities={effectiveAbilities}
               defaultSpellStat={token.spellcastingAbility}
-              onClose={() => setDetailOpen(false)}
+              fullPage={true}
+              onClose={() => {
+                playClickSound();
+                setDetailOpen(false);
+              }}
               onOpenLightbox={() => setLightboxOpen(true)}
             />
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {lightboxOpen && spell.imageUrl && (
         <LightboxOverlay
           src={spell.imageUrl}
           title={spell.name}
-          onClose={() => setLightboxOpen(false)}
+          onClose={() => {
+            playClickSound();
+            setLightboxOpen(false);
+          }}
         />
       )}
     </>
@@ -712,13 +875,13 @@ export default function SpellsTab() {
   const [collapsedTags, setCollapsedTags] = useState<Record<string, boolean>>({});
   const [isManagingSlots, setIsManagingSlots] = useState<boolean>(false);
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
+  const [castHitAdvMenu, setCastHitAdvMenu] = useState<boolean>(false);
 
   const levelMarqueeRef = useRef<HTMLDivElement | null>(null);
   const isLevelMarqueeHoverRef = useRef<boolean>(false);
   const levelScrollPosRef = useRef<number>(0);
   const levelScrollDirRef = useRef<1 | -1>(1);
 
-  // Two-stage casting modal state
   const [castModalState, setCastModalState] = useState<{
     spell: CustomSpell;
     step: "select" | "roll";
@@ -726,7 +889,6 @@ export default function SpellsTab() {
     selectedSource: "slot" | "pact" | "free" | "ritual" | "unslotted";
   } | null>(null);
 
-  // Prepared quota and pact magic configuration modal
   const [prepModalOpen, setPrepModalOpen] = useState(false);
   const [prepDraft, setPrepDraft] = useState<SpellPrepLimitConfig>({
     mode: "level_plus_mod",
@@ -766,15 +928,24 @@ export default function SpellsTab() {
     window.setTimeout(() => setAlertBanner(prev => (prev === msg ? null : prev)), 2400);
   };
 
+  const linkedStatuses = extractLinkedStatuses(token.item);
+  const conditionImpacts = analyzeConditionImpacts(linkedStatuses);
   const exhaustionLevel = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
   const effectiveStats = computeEffectiveStats(
     token.abilities,
     token.armorClass,
     token.actions || [],
     unifiedSpells,
-    exhaustionLevel
+    exhaustionLevel,
+    conditionImpacts.conditionIds
   );
   const { effectiveAbilities, passiveTotals } = effectiveStats;
+
+  const armorStatus = evaluateEquippedArmorStatus(
+    token.inventory || [],
+    rawMetadata.characterTraits,
+    effectiveAbilities.str
+  );
 
   const currentThemeId =
     token.spellThemeOverride && token.spellThemeOverride !== "default"
@@ -832,14 +1003,12 @@ export default function SpellsTab() {
     (a, b) => a - b
   );
 
-  // Reset locked level filter when no spells remain in that level
   useEffect(() => {
     if (levelFilter !== "all" && !activeSpellLevels.includes(Number(levelFilter))) {
       setLevelFilter("all");
     }
   }, [levelFilter, activeSpellLevels]);
 
-  // Smooth auto-scroll for level bar when viewing all levels
   useEffect(() => {
     if (levelFilter !== "all") return;
     let rafId: number;
@@ -888,7 +1057,6 @@ export default function SpellsTab() {
     };
   }, [levelFilter, activeSpellLevels.length]);
 
-  // Convert vertical mouse wheel to horizontal scroll while hovering level bar
   useEffect(() => {
     const el = levelMarqueeRef.current;
     if (!el) return;
@@ -908,7 +1076,6 @@ export default function SpellsTab() {
   const hasAnyConfiguredSlot =
     pactMagic.enabled || [1, 2, 3, 4, 5, 6, 7, 8, 9].some(l => (token.spellSlots[l]?.max || 0) > 0);
 
-  // Determine slot availability for each spell
   const getSpellSlotStatus = (sp: CustomSpell): "available" | "upcast_only" | "depleted" => {
     if (sp.level === 0 || sp.isRitual || !hasAnyConfiguredSlot) return "available";
     const freeCur =
@@ -960,7 +1127,7 @@ export default function SpellsTab() {
     if (next === "prepared") {
       if (sp.level === 0) {
         if (maxCantrips > 0 && preparedCantripCount >= maxCantrips) {
-          showFailBanner(`戲法配備額度已滿 ${preparedCantripCount}/${maxCantrips}`);
+          showFailBanner(`戲法額度已滿 ${preparedCantripCount}/${maxCantrips}`);
           return;
         }
       } else if (maxPrepared > 0 && preparedCount >= maxPrepared) {
@@ -1073,6 +1240,7 @@ export default function SpellsTab() {
     }
 
     playClickSound();
+    setCastHitAdvMenu(false);
     if (sp.level === 0) {
       if (sp.isConcentration) {
         setExclusiveConcentration(sp.isConcentrating ? null : sp.id);
@@ -1117,7 +1285,6 @@ export default function SpellsTab() {
     });
   };
 
-  // Stage 1 confirmation: deduct resource and switch to Stage 2 roll deck
   const handleConfirmCast = async () => {
     if (!castModalState) return;
     if (isOverSpellLimit) {
@@ -1274,7 +1441,6 @@ export default function SpellsTab() {
     setPrepModalOpen(false);
   };
 
-  // Pre-compute Stage 2 roll numbers when cast modal is open
   let castRollInfo: {
     showHit: boolean;
     showDamage: boolean;
@@ -1381,7 +1547,6 @@ export default function SpellsTab() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Toggle between prepared view and full view */}
             <button
               type="button"
               onClick={() => {
@@ -1402,7 +1567,6 @@ export default function SpellsTab() {
 
             {!isReadOnly && (
               <>
-                {/* Dedicated Spellbook modal trigger */}
                 <button
                   type="button"
                   onClick={() => openSpellbookModal(token.item.id)}
@@ -1413,11 +1577,11 @@ export default function SpellsTab() {
                   <span>法術書</span>
                 </button>
 
-                {/* Dual-tone magic theme and card frame style popover */}
                 <Popover>
                   <PopoverTrigger asChild>
                     <button
                       type="button"
+                      onClick={() => playClickSound()}
                       aria-label="自訂魔力主題與框飾"
                       className="w-8 h-8 rounded-full bg-white/70 dark:bg-mirage-900/70 border border-mirage-300 dark:border-mirage-700 shadow-sm flex items-center justify-center outline-none hover:border-[#bb99ff] transition-colors shrink-0"
                     >
@@ -1498,7 +1662,6 @@ export default function SpellsTab() {
           </div>
         </div>
 
-        {/* Full-width segmented casting time track */}
         <div className="grid grid-cols-6 gap-0.5 bg-white dark:bg-mirage-900 p-1 rounded-full border border-mirage-200 dark:border-mirage-800 shadow-sm">
           {QUICK_CASTING_FILTERS.map(cf => {
             const active = castingFilter === cf.id;
@@ -1526,8 +1689,24 @@ export default function SpellsTab() {
           })}
         </div>
       </div>
+      {!isReadOnly && conditionImpacts.incapacitatedReasons.length > 0 && (
+        <div className="px-3.5 py-2 rounded-2xl bg-rose-500/15 border border-rose-400/45 text-rose-500 dark:text-rose-300 text-[11px] font-black">
+          受 {conditionImpacts.incapacitatedReasons.join("、")} 影響陷入失能，無法施放法術且專注立即中斷
+        </div>
+      )}
 
-      {/* Strict prepared quota alert banner */}
+      {!isReadOnly && conditionImpacts.hasBless && (
+        <div className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-600 dark:text-emerald-300 text-[11px] font-black text-center">
+          祝福生效中：法術攻擊檢定可額外加 1d4
+        </div>
+      )}
+      {/* Unproficient Armor Spellcasting Reminder */}
+      {armorStatus.unproficientItems.length > 0 && (
+        <div className="px-3.5 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-600 dark:text-amber-300 text-[11px] font-bold">
+          穿戴未熟練護甲提醒：{armorStatus.unproficientItems.join("、")}（規則上無法施放法術）
+        </div>
+      )}
+
       {alertBanner && (
         <div className="px-3 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-300 text-xs font-black text-center animate-in fade-in">
           {alertBanner}
@@ -1566,7 +1745,7 @@ export default function SpellsTab() {
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between">
-                      <span>法術豁免 DC </span>
+                      <span>法術豁免 DC</span>
                       <span className="font-mono">{spellSaveDc}</span>
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-bold">
@@ -1647,7 +1826,6 @@ export default function SpellsTab() {
             </div>
           )}
 
-          {/* Prepared quota and pact settings trigger */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -1670,7 +1848,6 @@ export default function SpellsTab() {
           </div>
         </div>
 
-        {/* Active concentration bar */}
         {concentratingSpell && (
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 animate-in fade-in">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -1709,13 +1886,13 @@ export default function SpellsTab() {
         )}
       </div>
 
-      {/* Over-limit lock warning banner with quick spellbook button */}
+      {/* Over-limit lock warning banner */}
       {isOverSpellLimit && (
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/50 text-rose-300 shadow-sm animate-in fade-in">
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className="text-xs font-black">已鎖定施法・超出記憶上限</span>
             <span className="text-[11px] font-bold text-rose-200/90">
-              請先點擊卡片書籤或開啟法術書移出 {overLimitParts.join("、")}
+              請先移出 {overLimitParts.join("、")}
             </span>
           </div>
           <button
@@ -1724,7 +1901,7 @@ export default function SpellsTab() {
             className="h-8 px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-black shrink-0 inline-flex items-center gap-1 shadow-sm transition-colors outline-none"
           >
             <BookOpenIcon className="size-3.5" />
-            <span>整理法術書</span>
+            <span>法術書</span>
           </button>
         </div>
       )}
@@ -1734,7 +1911,10 @@ export default function SpellsTab() {
         <div className="flex flex-col gap-2.5">
           <div
             className="flex items-center justify-between bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 p-3 rounded-2xl cursor-pointer hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors select-none shadow-sm group"
-            onClick={() => setCollapsedTags(p => ({ ...p, spell_slots: !p.spell_slots }))}
+            onClick={() => {
+              playClickSound();
+              setCollapsedTags(p => ({ ...p, spell_slots: !p.spell_slots }));
+            }}
           >
             <div className="flex items-center gap-3">
               <div className={cn("w-1.5 h-5 rounded-full transition-colors", statTheme.bar)} />
@@ -1921,6 +2101,8 @@ export default function SpellsTab() {
                           slotStatus={getSpellSlotStatus(spell)}
                           exhaustionPenalty={passiveTotals.exhaustionD20Penalty}
                           canCastEmbers={canCastEmbers}
+                          isSpellLocked={isOverSpellLimit}
+                          onLockedAction={() => showFailBanner(overLimitMessage)}
                           onEdit={(sp: CustomSpell) =>
                             openSpellWorkshopModal(token.item.id, { spellId: sp.id, mode: "manage" })
                           }
@@ -1946,11 +2128,14 @@ export default function SpellsTab() {
         )}
       </div>
 
-      {/* Two-stage cast modal */}
+      {/* Two-stage cast modal with right-click advantage/disadvantage and crit support */}
       {castModalState && castRollInfo && (
         <div
-          onClick={() => setCastModalState(null)}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onClick={() => {
+            playClickSound();
+            setCastModalState(null);
+          }}
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/75 p-4 animate-in fade-in duration-150"
         >
           <div
             onClick={e => e.stopPropagation()}
@@ -1970,8 +2155,11 @@ export default function SpellsTab() {
               </div>
               <button
                 type="button"
-                onClick={() => setCastModalState(null)}
-                className="text-mirage-400 hover:text-white outline-none"
+                onClick={() => {
+                  playClickSound();
+                  setCastModalState(null);
+                }}
+                className="w-7 h-7 rounded-full hover:bg-mirage-100 dark:hover:bg-mirage-800 text-mirage-400 hover:text-white flex items-center justify-center outline-none"
               >
                 <Cross2Icon className="size-4" />
               </button>
@@ -1996,13 +2184,13 @@ export default function SpellsTab() {
                             : null
                         );
                       }}
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 text-xs font-black transition-all outline-none"
+                      className="flex items-center justify-between px-3.5 py-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 text-xs font-black transition-all outline-none"
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <ConcentrationIcon className="size-3.5" />
                         <span>延續 {castModalState.spell.activeCastLevel} 環施放</span>
                       </span>
-                      <span className="text-[10px] opacity-85">免耗位擲骰</span>
+                      <span className="text-[10px] opacity-85">免耗位</span>
                     </button>
                   )}
 
@@ -2116,7 +2304,7 @@ export default function SpellsTab() {
                       )}
                     >
                       <span>{castModalState.spell.level} 環施放</span>
-                      <span className="text-[10px] opacity-75">未設定法術位</span>
+                      <span className="text-[10px] opacity-75">未設法術位</span>
                     </button>
                   ) : (
                     <div className="grid grid-cols-3 gap-1.5 pt-0.5">
@@ -2172,7 +2360,10 @@ export default function SpellsTab() {
                   <Button
                     variant="ghost"
                     className="rounded-full text-xs font-bold h-8 px-4"
-                    onClick={() => setCastModalState(null)}
+                    onClick={() => {
+                      playClickSound();
+                      setCastModalState(null);
+                    }}
                   >
                     取消
                   </Button>
@@ -2186,37 +2377,85 @@ export default function SpellsTab() {
                 </div>
               </>
             ) : (
-              /* Stage 2: Dedicated dice rolling deck */
               <>
                 <div className="flex flex-col gap-2 py-1">
                   {castRollInfo.showHit && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClickSound();
-                        rollDice(
-                          "1d20",
-                          castRollInfo!.totalHit,
-                          `${castModalState.spell.name} ${castModalState.selectedLevel}環法術攻擊`
-                        );
-                      }}
-                      className="w-full h-11 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 font-black text-sm flex items-center justify-between px-4 transition-all active:scale-[0.98] outline-none shadow-sm"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <HitBadgeIcon />
-                        <span>法術命中檢定</span>
-                      </span>
-                      <span className="font-mono text-base">
-                        {formatModifier(castRollInfo.totalHit)}
-                      </span>
-                    </button>
+                    <div className="flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setCastHitAdvMenu(false);
+                          rollDice(
+                            "1d20",
+                            castRollInfo!.totalHit,
+                            `${castModalState.spell.name} ${castModalState.selectedLevel}環法術攻擊`
+                          );
+                        }}
+                        onContextMenu={e => {
+                          e.preventDefault();
+                          playClickSound();
+                          setCastHitAdvMenu(p => !p);
+                        }}
+                        title="左鍵普通檢定，右鍵選擇優勢或劣勢"
+                        className="w-full h-11 rounded-full bg-sky-500/20 hover:bg-sky-500/30 text-sky-700 dark:text-sky-200 border border-sky-400/50 font-black text-sm flex items-center justify-between px-4 transition-all active:scale-[0.98] outline-none shadow-sm"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <HitBadgeIcon />
+                          <span>法術命中</span>
+                        </span>
+                        <span className="font-mono text-base">
+                          {formatModifier(castRollInfo.totalHit)}
+                        </span>
+                      </button>
+
+                      {castHitAdvMenu && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setCastHitAdvMenu(false);
+                              rollDice(
+                                "1d20",
+                                castRollInfo!.totalHit,
+                                `${castModalState.spell.name} ${castModalState.selectedLevel}環法術攻擊`,
+                                undefined,
+                                "ADVANTAGE"
+                              );
+                            }}
+                            className="h-8 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-400 border border-emerald-400/40 text-xs font-black outline-none"
+                          >
+                            優勢擲骰
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playClickSound();
+                              setCastHitAdvMenu(false);
+                              rollDice(
+                                "1d20",
+                                castRollInfo!.totalHit,
+                                `${castModalState.spell.name} ${castModalState.selectedLevel}環法術攻擊`,
+                                undefined,
+                                "DISADVANTAGE"
+                              );
+                            }}
+                            className="h-8 rounded-full bg-rose-500/20 hover:bg-rose-500/35 text-rose-400 border border-rose-400/40 text-xs font-black outline-none"
+                          >
+                            劣勢擲骰
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {castRollInfo.showDamage && castRollInfo.damageLabel && (
                     <button
                       type="button"
                       onClick={() => {
-                        playClickSound();
+                        if (castModalState.spell.isHealing) playHealingSound();
+                        else playClickSound();
                         rollDice(
                           castRollInfo!.scaledDice || "1d6",
                           castRollInfo!.dmgFlat,
@@ -2225,11 +2464,26 @@ export default function SpellsTab() {
                           }`
                         );
                       }}
-                      className={cn(
-                        "w-full h-11 rounded-2xl border font-black text-sm flex items-center justify-between px-4 transition-all active:scale-[0.98] outline-none shadow-sm",
+                      onContextMenu={e => {
+                        if (castModalState.spell.isHealing || !castRollInfo!.scaledDice) return;
+                        e.preventDefault();
+                        playClickSound();
+                        rollDice(
+                          doubleDiceExpression(castRollInfo!.scaledDice),
+                          castRollInfo!.dmgFlat,
+                          `${castModalState.spell.name} ${castModalState.selectedLevel}環重擊`
+                        );
+                      }}
+                      title={
                         castModalState.spell.isHealing
-                          ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/50"
-                          : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border-rose-400/50"
+                          ? "點擊擲治療骰"
+                          : "左鍵普通傷害，右鍵擲重擊雙倍骰"
+                      }
+                      className={cn(
+                        "w-full h-11 rounded-full border font-black text-sm flex items-center justify-between px-4 transition-all active:scale-[0.98] outline-none shadow-sm",
+                        castModalState.spell.isHealing
+                          ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-200 border-emerald-400/50"
+                          : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-700 dark:text-rose-200 border-rose-400/50"
                       )}
                     >
                       <span className="inline-flex items-center gap-2">
@@ -2255,9 +2509,7 @@ export default function SpellsTab() {
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {castModalState.spell.hasSaveDc && (
                         <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#bb99ff] border border-[#bb99ff]/40 text-xs font-black">
-                          DC {castRollInfo.saveDc}{" "}
-                          {ABILITY_NAMES[(castModalState.spell.saveAbility || "dex") as keyof typeof ABILITY_NAMES]}
-                          {castModalState.spell.saveHalfOnSuccess ? " 半傷" : " 無效"}
+                          {formatTargetDcInfo(castRollInfo.saveDc, castModalState.spell).pill}
                         </span>
                       )}
                       {(castModalState.spell.appliedConditions || []).map(cid => (
@@ -2281,7 +2533,7 @@ export default function SpellsTab() {
                           castModalState.spell.embersVariants || {}
                         );
                       }}
-                      className="w-full h-9 rounded-full bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 border border-orange-400/40 font-black text-xs transition-all outline-none"
+                      className="w-full h-9 rounded-full bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 border border-orange-400/40 font-black text-xs transition-all outline-none"
                     >
                       觸發法術特效
                     </button>
@@ -2299,7 +2551,10 @@ export default function SpellsTab() {
                   <Button
                     style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
                     className="w-full rounded-full text-xs font-black h-8 border-none"
-                    onClick={() => setCastModalState(null)}
+                    onClick={() => {
+                      playClickSound();
+                      setCastModalState(null);
+                    }}
                   >
                     完成
                   </Button>
@@ -2313,8 +2568,11 @@ export default function SpellsTab() {
       {/* Prepared quota and pact magic settings modal */}
       {prepModalOpen && (
         <div
-          onClick={() => setPrepModalOpen(false)}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          onClick={() => {
+            playClickSound();
+            setPrepModalOpen(false);
+          }}
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/75 p-4 animate-in fade-in duration-150"
         >
           <div
             onClick={e => e.stopPropagation()}
@@ -2327,8 +2585,11 @@ export default function SpellsTab() {
               </div>
               <button
                 type="button"
-                onClick={() => setPrepModalOpen(false)}
-                className="text-mirage-400 hover:text-white outline-none"
+                onClick={() => {
+                  playClickSound();
+                  setPrepModalOpen(false);
+                }}
+                className="w-7 h-7 rounded-full hover:bg-mirage-100 dark:hover:bg-mirage-800 text-mirage-400 hover:text-white flex items-center justify-center outline-none"
               >
                 <Cross2Icon className="size-4" />
               </button>
@@ -2354,7 +2615,10 @@ export default function SpellsTab() {
 
               <Select
                 value={prepDraft.mode}
-                onValueChange={(v: any) => setPrepDraft({ ...prepDraft, mode: v })}
+                onValueChange={(v: any) => {
+                  playClickSound();
+                  setPrepDraft({ ...prepDraft, mode: v });
+                }}
               >
                 <SelectTrigger className="h-8 rounded-full bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3.5">
                   <SelectValue />
@@ -2418,7 +2682,10 @@ export default function SpellsTab() {
                 </div>
                 <Checkbox
                   checked={pactDraft.enabled}
-                  onCheckedChange={chk => setPactDraft({ ...pactDraft, enabled: Boolean(chk) })}
+                  onCheckedChange={chk => {
+                    playClickSound();
+                    setPactDraft({ ...pactDraft, enabled: Boolean(chk) });
+                  }}
                   className="rounded-full"
                 />
               </div>
@@ -2463,7 +2730,10 @@ export default function SpellsTab() {
               <Button
                 variant="ghost"
                 className="rounded-full text-xs font-bold h-8 px-4"
-                onClick={() => setPrepModalOpen(false)}
+                onClick={() => {
+                  playClickSound();
+                  setPrepModalOpen(false);
+                }}
               >
                 取消
               </Button>

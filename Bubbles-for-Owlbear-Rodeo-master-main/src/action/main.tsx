@@ -1,20 +1,30 @@
+import { lazy, Suspense } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { createRoot, Root } from "react-dom/client";
-import App from "./App";
-import BG3HotbarApp from "./BG3HotbarApp";
-import ActionWorkshopModal from "@/characterSheet/ActionWorkshopModal";
-import SpellWorkshopModal from "@/characterSheet/SpellWorkshopModal";
-import SpellbookModal from "@/characterSheet/SpellbookModal";
-import JournalModal from "@/characterSheet/JournalModal";
 import { addThemeToBody } from "@/colorHelpers";
 import "@/index.css";
 
+const App = lazy(() => import("./App"));
+const BG3HotbarApp = lazy(() => import("./BG3HotbarApp"));
+const ActionWorkshopModal = lazy(() => import("@/characterSheet/ActionWorkshopModal"));
+const SpellWorkshopModal = lazy(() => import("@/characterSheet/SpellWorkshopModal"));
+const SpellbookModal = lazy(() => import("@/characterSheet/SpellbookModal"));
+const JournalModal = lazy(() => import("@/characterSheet/JournalModal"));
+const GlossaryManagerModal = lazy(() => import("@/characterSheet/GlossaryManagerModal"));
+const RichTextEditorModal = lazy(() => import("@/characterSheet/RichTextEditorModal"));
+
 let root: Root | null = null;
 
-OBR.onReady(async () => {
-  const theme = await OBR.theme.getTheme();
-  addThemeToBody(theme.mode);
+function LoadingFallback() {
+  return (
+    <div className="fixed inset-0 flex items-center justify-center bg-mirage-50 dark:bg-mirage-950 text-mirage-500 dark:text-mirage-400 text-xs font-bold">
+      載入中...
+    </div>
+  );
+}
 
+OBR.onReady(() => {
+  OBR.theme.getTheme().then((theme) => addThemeToBody(theme.mode));
   OBR.theme.onChange((t) => addThemeToBody(t.mode));
 
   const urlParams = new URLSearchParams(window.location.search);
@@ -23,20 +33,25 @@ OBR.onReady(async () => {
   const spellWorkshopTokenId = urlParams.get("spellWorkshopTokenId");
   const spellbookTokenId = urlParams.get("spellbookTokenId");
   const journalTokenId = urlParams.get("journalTokenId");
+  const glossaryModal = urlParams.get("glossaryModal");
+  const richTextSession = urlParams.get("richTextSession");
 
   if (!root) {
     root = createRoot(document.getElementById("app") as HTMLDivElement);
   }
 
-  if (journalTokenId) {
-    root.render(
-      <JournalModal tokenId={journalTokenId} initialCardId={urlParams.get("cardId")} />
-    );
+  let content: JSX.Element;
+  if (richTextSession) {
+    content = <RichTextEditorModal standalone={true} sessionId={richTextSession} />;
+  } else if (glossaryModal) {
+    content = <GlossaryManagerModal standalone={true} />;
+  } else if (journalTokenId) {
+    content = <JournalModal tokenId={journalTokenId} initialCardId={urlParams.get("cardId")} />;
   } else if (spellbookTokenId) {
-    root.render(<SpellbookModal tokenId={spellbookTokenId} />);
+    content = <SpellbookModal tokenId={spellbookTokenId} />;
   } else if (spellWorkshopTokenId) {
     const defLvlParam = urlParams.get("defaultLevel");
-    root.render(
+    content = (
       <SpellWorkshopModal
         tokenId={spellWorkshopTokenId}
         spellId={urlParams.get("spellId")}
@@ -45,7 +60,7 @@ OBR.onReady(async () => {
       />
     );
   } else if (workshopTokenId) {
-    root.render(
+    content = (
       <ActionWorkshopModal
         tokenId={workshopTokenId}
         actionId={urlParams.get("actionId")}
@@ -54,8 +69,10 @@ OBR.onReady(async () => {
       />
     );
   } else if (hotbarTokenId) {
-    root.render(<BG3HotbarApp tokenId={hotbarTokenId} />);
+    content = <BG3HotbarApp tokenId={hotbarTokenId} />;
   } else {
-    root.render(<App />);
+    content = <App />;
   }
+
+  root.render(<Suspense fallback={<LoadingFallback />}>{content}</Suspense>);
 });

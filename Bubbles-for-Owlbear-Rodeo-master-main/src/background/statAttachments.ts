@@ -21,6 +21,7 @@ import { getTokenStats } from "../metadataHelpers/itemMetadataHelpers";
 import { getMergedArray } from "../metadataHelpers/metadataHelpers";
 import { getName, NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
 import { Settings } from "@/metadataHelpers/settingMetadataHelpers";
+import { CustomAction, CustomSpell, FormSwitchConfig } from "@/metadataHelpers/TokenType";
 import getGlobalSettings from "./getGlobalSettings";
 
 const SHOP_EVENT_CHANNEL = "com.yourname.character-sheet-extension/shop-events";
@@ -34,6 +35,62 @@ let userRoleLast: "GM" | "PLAYER";
 
 let cleanupFunctions: Array<() => void> = [];
 let itemChangeTimeout: ReturnType<typeof setTimeout> | null = null;
+
+function getActiveFormFromAction(act: CustomAction): FormSwitchConfig | null {
+  if (!act?.hasFormSwitch || !act.isFormActive) return null;
+  const forms =
+    Array.isArray(act.formConfigs) && act.formConfigs.length > 0
+      ? act.formConfigs
+      : act.formConfig
+      ? [act.formConfig]
+      : [];
+  if (forms.length === 0) return null;
+  if (act.activeFormId) {
+    const matched = forms.find((f) => f.id === act.activeFormId);
+    if (matched) return matched;
+  }
+  return forms[0];
+}
+
+// Compute effective AC matching CharacterSheetApp so map shield stays in sync
+function computeEffectiveAcForItem(item: Image, baseAc: number): number {
+  const actions = getMergedArray<CustomAction>(item, getPluginId("actions"), "actions");
+  const spells = getMergedArray<CustomSpell>(item, getPluginId("spells"), "spells");
+
+  let activeForm: FormSwitchConfig | null = null;
+  for (const act of actions) {
+    const found = getActiveFormFromAction(act);
+    if (found) {
+      activeForm = found;
+      break;
+    }
+  }
+
+  let effectiveAC = baseAc;
+  if (activeForm && activeForm.acMode === "override" && activeForm.acValue !== undefined) {
+    effectiveAC = Number(activeForm.acValue) || baseAc;
+  } else if (activeForm && activeForm.acMode === "bonus" && activeForm.acValue) {
+    effectiveAC += Number(activeForm.acValue) || 0;
+  }
+
+  for (const act of actions) {
+    const isActive = act.hasFormSwitch ? Boolean(act.isFormActive) : act.isPassiveActive !== false;
+    if (!isActive || !Array.isArray(act.passiveBonuses)) continue;
+    for (const rule of act.passiveBonuses) {
+      if (rule?.target === "ac") effectiveAC += Number(rule.value) || 0;
+    }
+  }
+
+  for (const sp of spells) {
+    const spellActive = sp.isConcentration ? Boolean(sp.isConcentrating) : Boolean(sp.isBuffActive);
+    if (!spellActive || !Array.isArray(sp.passiveBonuses)) continue;
+    for (const rule of sp.passiveBonuses) {
+      if (rule?.target === "ac") effectiveAC += Number(rule.value) || 0;
+    }
+  }
+
+  return effectiveAC;
+}
 
 export default async function startBackground() {
   const initScene = async () => {
@@ -139,7 +196,6 @@ async function startCallbacks() {
           const invKey = getPluginId("inventory");
           const currKey = getPluginId("currency");
 
-          // Merge sharded flat keys and legacy data before mutating
           const inventory = getMergedArray<any>(item, invKey, "inventory");
           const currency = (item.metadata[currKey] || legacyMetadata.currency || { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }) as any;
 
@@ -220,7 +276,6 @@ async function startCallbacks() {
             }
           }
 
-          // Write compact ID stubs into main key and full items into isolated flat keys
           const nextIds = new Set(newInventory.map(x => x.id));
           const prefix = `${invKey}_`;
           for (const key of Object.keys(item.metadata)) {
@@ -278,6 +333,11 @@ function getChangedItems(imagesFromCallback: Image[]) {
       continue;
     }
 
+    const lastBaseAc = getTokenStats(last)[3];
+    const currentBaseAc = getTokenStats(current)[3];
+    const lastEffAc = computeEffectiveAcForItem(last, lastBaseAc);
+    const currentEffAc = computeEffectiveAcForItem(current, currentBaseAc);
+
     if (
       last.scale.x !== current.scale.x ||
       last.scale.y !== current.scale.y ||
@@ -289,6 +349,7 @@ function getChangedItems(imagesFromCallback: Image[]) {
       last.grid.dpi !== current.grid.dpi ||
       last.visible !== current.visible ||
       last.metadata[namePluginId] !== current.metadata[namePluginId] ||
+      lastEffAc !== currentEffAc ||
       hasAttachmentMetadataChanged(last.metadata[pluginId], current.metadata[pluginId])
     ) {
       changedItems.push(current);
@@ -307,7 +368,8 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
 
   const idealItems: Item[] = [];
   const { origin, bounds } = getOriginAndBounds(settings, item, dpi);
-  const [health, maxHealth, tempHealth, armorClass, statsVisible] = getTokenStats(item);
+  const [health, maxHealth, tempHealth, baseArmorClass, statsVisible] = getTokenStats(item);
+  const effectiveAc = computeEffectiveAcForItem(item, baseArmorClass);
 
   const isReadonlyPlayer = role === "PLAYER" && sheetPerm === "readonly";
   const isNameOnlyPlayer = role === "PLAYER" && sheetPerm === "name_only";
@@ -324,18 +386,44 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
   }
 
   if (showExactStats && !isNameOnlyPlayer) {
-    if (armorClass > 0) {
-      const radius = bounds.width / 2; const distanceFromCenter = radius + 12;
-      const armorPosition = { x: origin.x + (distanceFromCenter * 0.707), y: origin.y - (distanceFromCenter * 0.707) };
-      idealItems.push(...createShieldBubble(item, armorClass, "#38bdf8", armorPosition, acBackgroundId(item.id), acTextId(item.id)));
+    if (effectiveAc > 0) {
+      const radius = bounds.width / 2;
+      const distanceFromCenter = radius + 12;
+      const armorPosition = {
+        x: origin.x + distanceFromCenter * 0.707,
+        y: origin.y - distanceFromCenter * 0.707
+      };
+      idealItems.push(
+        ...createShieldBubble(
+          item,
+          effectiveAc,
+          "#38bdf8",
+          armorPosition,
+          acBackgroundId(item.id),
+          acTextId(item.id)
+        )
+      );
     }
   }
 
   if ((showExactStats || isReadonlyPlayer) && !isNameOnlyPlayer) {
     if (tempHealth > 0) {
-      const radius = bounds.width / 2; const distanceFromCenter = radius + 12;
-      const tempHealthPosition = { x: origin.x - (distanceFromCenter * 0.707), y: origin.y - (distanceFromCenter * 0.707) };
-      idealItems.push(...createStatBubble(item, tempHealth, "#fbbf24", tempHealthPosition, thpBackgroundId(item.id), thpTextId(item.id)));
+      const radius = bounds.width / 2;
+      const distanceFromCenter = radius + 12;
+      const tempHealthPosition = {
+        x: origin.x - distanceFromCenter * 0.707,
+        y: origin.y - distanceFromCenter * 0.707
+      };
+      idealItems.push(
+        ...createStatBubble(
+          item,
+          tempHealth,
+          "#fbbf24",
+          tempHealthPosition,
+          thpBackgroundId(item.id),
+          thpTextId(item.id)
+        )
+      );
     }
   }
 

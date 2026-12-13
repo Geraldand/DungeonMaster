@@ -1089,3 +1089,203 @@ export function parseItemToSpellSuggestions(name: string, desc: string = "") {
 
   return result;
 }
+export const CREATURE_SIZE_LABELS: Record<string, string> = {
+  tiny: "微型",
+  small: "小型",
+  medium: "中型",
+  large: "大型",
+  huge: "巨型",
+  gargantuan: "超巨型"
+};
+
+export const CREATURE_SIZE_ORDER = [
+  "tiny",
+  "small",
+  "medium",
+  "large",
+  "huge",
+  "gargantuan"
+] as const;
+
+export const CREATURE_SIZE_CARRY_MULT: Record<string, number> = {
+  tiny: 0.5,
+  small: 1,
+  medium: 1,
+  large: 2,
+  huge: 4,
+  gargantuan: 8
+};
+
+export interface SpeciesPreset {
+  id: string;
+  name: string;
+  size: "small" | "medium";
+  walkSpeed: number;
+  darkvision: number;
+  powerfulBuild?: boolean;
+  languages: string;
+  resistances?: string[];
+}
+
+export const SPECIES_PRESETS: SpeciesPreset[] = [
+  { id: "human", name: "人類", size: "medium", walkSpeed: 30, darkvision: 0, languages: "通用語" },
+  { id: "elf", name: "精靈", size: "medium", walkSpeed: 30, darkvision: 60, languages: "通用語、精靈語" },
+  { id: "dwarf", name: "矮人", size: "medium", walkSpeed: 30, darkvision: 120, languages: "通用語、矮人語", resistances: ["poison"] },
+  { id: "halfling", name: "半身人", size: "small", walkSpeed: 30, darkvision: 0, languages: "通用語、半身人語" },
+  { id: "dragonborn", name: "龍裔", size: "medium", walkSpeed: 30, darkvision: 60, languages: "通用語、龍語" },
+  { id: "gnome", name: "侏儒", size: "small", walkSpeed: 30, darkvision: 60, languages: "通用語、侏儒語" },
+  { id: "goliath", name: "歌利亞", size: "medium", walkSpeed: 35, darkvision: 0, powerfulBuild: true, languages: "通用語、巨人語" },
+  { id: "orc", name: "獸人", size: "medium", walkSpeed: 30, darkvision: 120, languages: "通用語、獸人語" },
+  { id: "tiefling", name: "提夫林", size: "medium", walkSpeed: 30, darkvision: 60, languages: "通用語、煉獄語", resistances: ["fire"] },
+  { id: "aasimar", name: "阿斯莫", size: "medium", walkSpeed: 30, darkvision: 60, languages: "通用語、天界語", resistances: ["necrotic", "radiant"] }
+];
+
+export const WEAPON_PROF_OPTIONS = [
+  { id: "simple_melee", label: "簡易近戰" },
+  { id: "simple_ranged", label: "簡易遠程" },
+  { id: "martial_melee", label: "軍用近戰" },
+  { id: "martial_ranged", label: "軍用遠程" }
+];
+
+export const ARMOR_PROF_OPTIONS = [
+  { id: "light", label: "輕甲" },
+  { id: "medium", label: "中甲" },
+  { id: "heavy", label: "重甲" },
+  { id: "shield", label: "盾牌" }
+];
+
+export interface ToolProficiencyOption {
+  id: string;
+  label: string;
+  ability: "str" | "dex" | "con" | "int" | "wis" | "cha";
+  linkedSkills: string[];
+}
+
+export const TOOL_PROF_OPTIONS: ToolProficiencyOption[] = [
+  { id: "thieves_tools", label: "盜賊工具", ability: "dex", linkedSkills: ["sleightOfHand", "investigation"] },
+  { id: "herbalism_kit", label: "草藥工具", ability: "int", linkedSkills: ["medicine", "nature"] },
+  { id: "alchemist_supplies", label: "煉金工具", ability: "int", linkedSkills: ["arcana", "investigation"] },
+  { id: "smith_tools", label: "鐵匠工具", ability: "str", linkedSkills: ["athletics", "history"] },
+  { id: "disguise_kit", label: "易容工具", ability: "cha", linkedSkills: ["deception", "performance"] },
+  { id: "poisoner_kit", label: "毒藥工具", ability: "int", linkedSkills: ["nature", "medicine"] },
+  { id: "tinker_tools", label: "修補工具", ability: "dex", linkedSkills: ["investigation"] },
+  { id: "navigator_tools", label: "航海工具", ability: "wis", linkedSkills: ["survival"] },
+  { id: "musical_instrument", label: "樂器", ability: "cha", linkedSkills: ["performance"] },
+  { id: "gaming_set", label: "博弈組", ability: "wis", linkedSkills: ["insight"] },
+  { id: "calligrapher_supplies", label: "書法工具", ability: "dex", linkedSkills: ["arcana", "history"] },
+  { id: "woodcarver_tools", label: "木雕工具", ability: "dex", linkedSkills: ["nature"] }
+];
+
+// Calculate carrying capacity multiplier from creature size and powerful build
+export function getCarryCapacityMultiplier(size?: string, powerfulBuild?: boolean): number {
+  const baseIdx = Math.max(
+    0,
+    CREATURE_SIZE_ORDER.indexOf((size || "medium") as (typeof CREATURE_SIZE_ORDER)[number])
+  );
+  const effectiveIdx = powerfulBuild
+    ? Math.min(CREATURE_SIZE_ORDER.length - 1, baseIdx + 1)
+    : baseIdx;
+  const effectiveSize = CREATURE_SIZE_ORDER[effectiveIdx] || "medium";
+  return CREATURE_SIZE_CARRY_MULT[effectiveSize] ?? 1;
+}
+
+// Determine whether a character is proficient with a given weapon category or specific weapon name
+export function checkWeaponProficiency(
+  traits: {
+    proficienciesConfigured?: boolean;
+    weaponProficiencies?: string[];
+    customWeaponProficiencies?: string;
+    proficiencies?: string;
+  } | undefined,
+  weaponCategory?: string,
+  weaponName?: string
+): boolean | null {
+  if (!traits) return null;
+  const hasStructured =
+    Boolean(traits.proficienciesConfigured) ||
+    (Array.isArray(traits.weaponProficiencies) && traits.weaponProficiencies.length > 0) ||
+    Boolean((traits.customWeaponProficiencies || "").trim());
+
+  if (!hasStructured) return null;
+
+  const list = traits.weaponProficiencies || [];
+  if (weaponCategory && weaponCategory !== "none" && list.includes(weaponCategory)) {
+    return true;
+  }
+
+  const customTokens = (traits.customWeaponProficiencies || "")
+    .split(/[、,，\n]+/)
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean);
+  const lowerName = (weaponName || "").trim().toLowerCase();
+  if (lowerName && customTokens.some(tok => lowerName.includes(tok) || tok.includes(lowerName))) {
+    return true;
+  }
+
+  if (weaponCategory && weaponCategory !== "none") {
+    return false;
+  }
+  return null;
+}
+
+// Inspect equipped armor and shields for proficiency, strength requirement, and stealth penalties
+export function evaluateEquippedArmorStatus(
+  inventory: Array<{
+    category?: string;
+    itemType?: string;
+    armorType?: string;
+    baseAc?: number;
+    strRequirement?: number;
+    stealthDisadvantage?: boolean;
+    name?: string;
+  }> = [],
+  traits: {
+    proficienciesConfigured?: boolean;
+    armorProficiencies?: string[];
+  } | undefined,
+  effectiveStr: number
+): {
+  unproficientItems: string[];
+  underStrItems: string[];
+  stealthDisadvantage: boolean;
+  speedPenalty: number;
+} {
+  const equipped = inventory.filter(i => i.category === "equipped");
+  const unproficientItems: string[] = [];
+  const underStrItems: string[] = [];
+  let stealthDisadvantage = false;
+  let speedPenalty = 0;
+
+  const checkArmorProf = Boolean(traits?.proficienciesConfigured);
+  const armorProfs = traits?.armorProficiencies || [];
+
+  for (const item of equipped) {
+    const isShield = item.itemType === "shield" || item.armorType === "shield";
+    const isArmor =
+      item.itemType === "armor" || (!isShield && Boolean(item.baseAc) && Boolean(item.armorType));
+    if (!isArmor && !isShield) continue;
+
+    if (item.stealthDisadvantage) {
+      stealthDisadvantage = true;
+    }
+
+    if (Number(item.strRequirement) > 0 && effectiveStr < Number(item.strRequirement)) {
+      underStrItems.push(item.name || "重甲");
+      speedPenalty = Math.max(speedPenalty, 10);
+    }
+
+    if (checkArmorProf) {
+      const needed = isShield ? "shield" : item.armorType || "light";
+      if (!armorProfs.includes(needed)) {
+        unproficientItems.push(item.name || (isShield ? "盾牌" : "護甲"));
+      }
+    }
+  }
+
+  return {
+    unproficientItems,
+    underStrItems,
+    stealthDisadvantage,
+    speedPenalty
+  };
+}

@@ -177,7 +177,39 @@ const PARAM_TRANSLATIONS: Record<string, string> = {
   Length: "長度",
   Width: "寬度",
 };
+const SPELL_INDEX_LEGACY_KEY = "com.battle-system.smoke/spell-index";
+const SPELL_INDEX_META_KEY = "com.battle-system.smoke/spell-index_meta";
+const SPELL_INDEX_CHUNK_PREFIX = "com.battle-system.smoke/spell-index_c";
 
+// Read sharded spell index chunks with backward compatibility for the legacy single key
+function readEmbersSpellIndex(meta: Record<string, any> | undefined): any[] {
+  if (!meta || typeof meta !== "object") return [];
+  const header = meta[SPELL_INDEX_META_KEY] as { chunkCount?: number } | undefined;
+  const chunkCount = Math.max(0, Number(header?.chunkCount) || 0);
+  const chunkKeys: string[] = [];
+
+  if (chunkCount > 0) {
+    for (let i = 0; i < chunkCount; i++) {
+      chunkKeys.push(`${SPELL_INDEX_CHUNK_PREFIX}${i}`);
+    }
+  } else {
+    for (const k of Object.keys(meta)) {
+      if (k.startsWith(SPELL_INDEX_CHUNK_PREFIX)) chunkKeys.push(k);
+    }
+    chunkKeys.sort();
+  }
+
+  if (chunkKeys.length > 0) {
+    const merged: any[] = [];
+    for (const key of chunkKeys) {
+      const part = meta[key];
+      if (Array.isArray(part)) merged.push(...part);
+    }
+    return merged;
+  }
+
+  return Array.isArray(meta[SPELL_INDEX_LEGACY_KEY]) ? (meta[SPELL_INDEX_LEGACY_KEY] as any[]) : [];
+}
 export function EmbersEffectPicker({
   form,
   setForm,
@@ -203,7 +235,7 @@ export function EmbersEffectPicker({
       setCatalog(bridgeRes);
       if (bridgeRes.groups.length === 0) setActiveTab("all");
     }
-    const legacy = (sceneMeta?.["com.battle-system.smoke/spell-index"] as any[]) || [];
+    const legacy = readEmbersSpellIndex(sceneMeta);
     setLegacySpells(legacy);
     setLoading(false);
   };
@@ -213,7 +245,7 @@ export function EmbersEffectPicker({
     const init = async () => {
       const sceneMeta = await OBR.scene.getMetadata().catch(() => ({} as Record<string, any>));
       if (mounted) {
-        setLegacySpells((sceneMeta?.["com.battle-system.smoke/spell-index"] as any[]) || []);
+        setLegacySpells(readEmbersSpellIndex(sceneMeta));
       }
       if (!cachedEmbersCatalog) {
         const res = await fetchEmbersCatalogFromBridge();

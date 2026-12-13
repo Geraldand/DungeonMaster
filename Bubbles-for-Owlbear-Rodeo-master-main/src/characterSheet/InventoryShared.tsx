@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Cross2Icon, QuestionMarkCircledIcon, ImageIcon, UploadIcon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import Token, { InventoryItem, ItemMainType } from "@/metadataHelpers/TokenType";
+import { createPortal } from "react-dom";
+import { RichTextRenderer } from "./RichTextSystem";
+import RichTextEditorModal, { RichTextEditTrigger } from "./RichTextEditorModal";
 import {
   ABILITY_NAMES,
   DAMAGE_TYPES,
@@ -345,15 +348,34 @@ export function ItemInspectModal({
     .map(pid => WEAPON_PROPERTIES_LIST.find(p => p.id === pid)?.label)
     .filter(Boolean);
 
-  return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[320] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[420px] max-h-[85vh] flex flex-col rounded-2xl bg-white dark:bg-[#1e2235] text-mirage-900 dark:text-mirage-50 border border-mirage-200 dark:border-white/15 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
-      >
+  return createPortal(
+    <div className="fixed inset-0 z-[320] flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 animate-in fade-in duration-150">
+      <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 mb-0.5">
+            <span className="text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
+              {categoryLabel} • {ITEM_TYPE_LABELS[iType]}
+            </span>
+            {item.isAttuned && (
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-500 dark:text-indigo-300 border border-indigo-500/30">
+                已同調
+              </span>
+            )}
+          </div>
+          <h3 className={cn("text-lg font-black break-words", rarityColor)}>{item.name}</h3>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="關閉"
+          className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none shrink-0"
+        >
+          <Cross2Icon className="size-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar p-4 flex flex-col gap-3.5">
         {item.imageUrl && (
           <CroppedImage
             src={item.imageUrl}
@@ -364,124 +386,92 @@ export function ItemInspectModal({
               playInspectSound();
               onOpenLightbox(item.imageUrl!, item.name);
             }}
-            containerClassName="w-full h-56 bg-black/30 border-b border-mirage-200 dark:border-white/10 shrink-0"
+            containerClassName="w-full h-52 rounded-2xl border border-mirage-200 dark:border-white/10 bg-black/25 shrink-0"
           />
         )}
 
-        <div className="p-5 overflow-y-auto editor-scrollbar flex-1">
-          <div className="flex items-start justify-between gap-2 border-b border-mirage-200 dark:border-white/10 pb-3 mb-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 mb-0.5">
-                <span className="text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
-                  {categoryLabel} • {ITEM_TYPE_LABELS[iType]}
-                </span>
-                {item.isAttuned && (
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-500 dark:text-indigo-300 border border-indigo-500/30">
-                    已同調
-                  </span>
-                )}
-              </div>
-              <h3 className={cn("text-xl font-black break-words", rarityColor)}>
-                {item.name}
-              </h3>
+        <div className="flex justify-center">
+          <ItemRightBadges item={item} token={token} onConsumeUse={onConsumeUse} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-xs font-bold text-center shadow-sm">
+          <span className={rarityColor}>稀有度：{RARITY_LABELS[item.rarity || "none"]}</span>
+          <span className="opacity-40">|</span>
+          <span className="text-amber-600 dark:text-amber-400">
+            價值：{Number(item.cost || 0).toFixed(2)} GP
+          </span>
+          <span className="opacity-40">|</span>
+          <span>重量：{item.weight || 0} lb</span>
+          {iType === "weapon" && item.weaponCategory && (
+            <>
+              <span className="opacity-40">|</span>
+              <span className="text-sky-600 dark:text-sky-300">
+                {WEAPON_CATEGORY_LABELS[item.weaponCategory]}
+              </span>
+            </>
+          )}
+          {iType === "weapon" && item.weaponRange && (
+            <>
+              <span className="opacity-40">|</span>
+              <span>射程：{item.weaponRange}</span>
+            </>
+          )}
+          {(iType === "armor" || iType === "shield") && item.armorType && (
+            <>
+              <span className="opacity-40">|</span>
+              <span>{ARMOR_TYPE_LABELS[item.armorType]}</span>
+            </>
+          )}
+        </div>
+
+        {iType === "weapon" && propLabels.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 justify-center">
+            {propLabels.map((lbl, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-mirage-200/70 dark:bg-white/10 text-mirage-700 dark:text-gray-200"
+              >
+                {lbl}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {iType === "weapon" && masteryObj && item.weaponMastery !== "none" && (
+          <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs leading-relaxed">
+            <div className="font-black text-amber-600 dark:text-amber-400 mb-1">
+              武器專精：{masteryObj.name}
             </div>
-
-            <button
-              onClick={onClose}
-              className="p-1.5 text-mirage-400 hover:text-mirage-900 dark:hover:text-white outline-none shrink-0"
-            >
-              <Cross2Icon className="size-4" />
-            </button>
+            <div className="text-mirage-800 dark:text-gray-200">{masteryObj.desc}</div>
           </div>
+        )}
 
-          {/* Interactive Roll / DC Badges inside Detail Card */}
-          <div className="mb-3 flex justify-center">
-            <ItemRightBadges item={item} token={token} onConsumeUse={onConsumeUse} />
-          </div>
-
-          {/* Centered Pipe-Separated Metadata Bar */}
-          <div className="flex flex-wrap items-center justify-center gap-2 py-2 px-3 mb-3.5 rounded-xl bg-mirage-100/80 dark:bg-black/30 border border-mirage-200 dark:border-white/10 text-xs font-bold text-center">
-            <span className={rarityColor}>
-              稀有度：{RARITY_LABELS[item.rarity || "none"]}
-            </span>
-            <span className="opacity-40">|</span>
-            <span className="text-amber-600 dark:text-amber-400">
-              價值：{Number(item.cost || 0).toFixed(2)} GP
-            </span>
-            <span className="opacity-40">|</span>
-            <span>
-              重量：{item.weight || 0} lb
-            </span>
-            {iType === "weapon" && item.weaponCategory && (
-              <>
-                <span className="opacity-40">|</span>
-                <span className="text-sky-600 dark:text-sky-300">
-                  {WEAPON_CATEGORY_LABELS[item.weaponCategory]}
-                </span>
-              </>
-            )}
-            {iType === "weapon" && item.weaponRange && (
-              <>
-                <span className="opacity-40">|</span>
-                <span>射程：{item.weaponRange}</span>
-              </>
-            )}
-            {(iType === "armor" || iType === "shield") && item.armorType && (
-              <>
-                <span className="opacity-40">|</span>
-                <span>{ARMOR_TYPE_LABELS[item.armorType]}</span>
-              </>
-            )}
-          </div>
-
-          {/* Weapon Properties Pills */}
-          {iType === "weapon" && propLabels.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mb-3 justify-center">
-              {propLabels.map((lbl, idx) => (
-                <span
-                  key={idx}
-                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-mirage-200/70 dark:bg-white/10 text-mirage-700 dark:text-gray-200"
-                >
-                  {lbl}
-                </span>
-              ))}
+        {(iType === "armor" || iType === "shield") &&
+          (Boolean(item.strRequirement) || item.stealthDisadvantage) && (
+            <div className="p-2.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold flex items-center justify-center gap-3">
+              {Boolean(item.strRequirement) && <span>力量需求：{item.strRequirement}</span>}
+              {item.stealthDisadvantage && <span className="text-rose-400">隱匿檢定劣勢</span>}
             </div>
           )}
 
-          {/* 2024 Weapon Mastery Rule Box */}
-          {iType === "weapon" && masteryObj && item.weaponMastery !== "none" && (
-            <div className="mb-3.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs leading-relaxed">
-              <div className="font-black text-amber-600 dark:text-amber-400 mb-1">
-                【武器專精：{masteryObj.name}】
-              </div>
-              <div className="text-mirage-800 dark:text-gray-200">{masteryObj.desc}</div>
+        {item.effectDescription && (
+          <div className="p-4 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 shadow-sm flex flex-col gap-2">
+            <div className="text-xs font-black text-[#7c3aed] dark:text-[#bb99ff]">
+              能力與效果說明
             </div>
-          )}
-
-          {/* Armor Special Requirements */}
-          {(iType === "armor" || iType === "shield") &&
-            (Boolean(item.strRequirement) || item.stealthDisadvantage) && (
-              <div className="mb-3.5 p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold flex items-center justify-center gap-3">
-                {Boolean(item.strRequirement) && <span>力量需求：{item.strRequirement}</span>}
-                {item.stealthDisadvantage && <span className="text-rose-400">隱匿檢定劣勢</span>}
-              </div>
-            )}
-
-          {/* Structured Mechanics / Effect Description */}
-          {item.effectDescription && (
-            <div className="mb-3.5 p-3 rounded-xl bg-mirage-100/60 dark:bg-white/5 border border-mirage-200 dark:border-white/10 text-xs leading-relaxed whitespace-pre-wrap break-words">
-              <div className="font-black text-[#bb99ff] mb-1">能力與效果說明</div>
-              <div>{item.effectDescription}</div>
-            </div>
-          )}
-
-          {/* Lore / Flavor Description */}
-          <div className="text-sm leading-relaxed whitespace-pre-wrap break-words opacity-95 font-serif">
-            {item.description || (!item.effectDescription ? "此物品尚無詳細描述。" : "")}
+            <RichTextRenderer content={item.effectDescription} />
           </div>
+        )}
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 shadow-sm">
+          <RichTextRenderer
+            content={item.description}
+            emptyText={!item.effectDescription ? "此物品尚無詳細描述。" : ""}
+          />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -497,6 +487,7 @@ export function ItemForm({
   onSave: (item: InventoryItem) => void;
   onCancel: () => void;
 }) {
+  const [richField, setRichField] = useState<"effectDescription" | "description" | null>(null);
   const [tab, setTab] = useState<"basic" | "rules" | "media">("basic");
   const [form, setForm] = useState<Partial<InventoryItem>>({
     name: "",
@@ -1212,7 +1203,10 @@ export function ItemForm({
           )}
 
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold text-mirage-400 ml-1">能力與規則說明</span>
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold text-mirage-400">能力與規則說明</span>
+              <RichTextEditTrigger label="排版編輯" onClick={() => setRichField("effectDescription")} />
+            </div>
             <textarea
               value={form.effectDescription || ""}
               onChange={e => setForm({ ...form, effectDescription: e.target.value })}
@@ -1222,7 +1216,10 @@ export function ItemForm({
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold text-mirage-400 ml-1">物品背景描述</span>
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold text-mirage-400">物品背景描述</span>
+              <RichTextEditTrigger label="排版編輯" onClick={() => setRichField("description")} />
+            </div>
             <textarea
               value={form.description || ""}
               onChange={e => setForm({ ...form, description: e.target.value })}
@@ -1260,6 +1257,16 @@ export function ItemForm({
           儲存
         </Button>
       </div>
+      {richField &&
+        createPortal(
+          <RichTextEditorModal
+            title={richField === "effectDescription" ? "能力與規則說明排版" : "物品背景描述排版"}
+            initialValue={(form[richField] as string) || ""}
+            onSave={val => setForm({ ...form, [richField]: val })}
+            onClose={() => setRichField(null)}
+          />,
+          document.body
+        )}
     </div>
   );
 }

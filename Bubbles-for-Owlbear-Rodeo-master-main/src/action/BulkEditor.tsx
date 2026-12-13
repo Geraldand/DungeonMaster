@@ -24,6 +24,7 @@ import {
   AUTO_CONC_PROMPT_METADATA_ID,
   AUTO_SPELLBOOK_REST_METADATA_ID,
   BAR_AT_TOP_METADATA_ID,
+  IGNORE_ENCUMBRANCE_METADATA_ID,
   LEVELING_MODE_METADATA_ID,
   NAME_TAGS_METADATA_ID,
   OFFSET_METADATA_ID,
@@ -61,9 +62,15 @@ import {
   GearIcon,
   Link2Icon,
   Cross2Icon,
+  DownloadIcon,
+  UploadIcon,
 } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
-
+import { BookOpenIcon, openGlossaryModal } from "@/characterSheet/SheetComponents";
+import {
+  collectCharacterSheetRoomBackup,
+  restoreCharacterSheetRoomBackup,
+} from "@/metadataHelpers/roomBackupHelper";
 function playClickSound() {
   try {
     const audio = new Audio("/click.mp3");
@@ -224,10 +231,10 @@ export default function BulkEditor() {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
 
   const gmTitles = [
-    "給他們來點小驚喜",
-    "這是...龍與地下城....",
-    "別忘了，慢慢來",
-    "總覽資訊",
+    "最愛跑團了",
+    "龍與地下城！",
+    "深呼吸...",
+    "地下城主的櫃子",
   ];
   const [headerTitle] = useState(() => gmTitles[Math.floor(Math.random() * gmTitles.length)]);
 
@@ -265,11 +272,83 @@ export default function BulkEditor() {
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasLongPressed = useRef(false);
 
+  const [includeBackupSettings, setIncludeBackupSettings] = useState(true);
+  const [includeBackupCategories, setIncludeBackupCategories] = useState(true);
+  const [includeBackupGlossary, setIncludeBackupGlossary] = useState(true);
+  const [includeBackupCompendium, setIncludeBackupCompendium] = useState(true);
+  const [backupRestoreMode, setBackupRestoreMode] = useState<"merge" | "overwrite">("merge");
+  const roomBackupInputRef = useRef<HTMLInputElement | null>(null);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2200);
   };
 
+  // Export room rules, categories, custom glossary, and compendium in one JSON file
+  const handleExportRoomBackup = async () => {
+    if (
+      !includeBackupSettings &&
+      !includeBackupCategories &&
+      !includeBackupGlossary &&
+      !includeBackupCompendium
+    ) {
+      showToast("請至少勾選一項備份項目");
+      return;
+    }
+    playClickSound();
+    try {
+      const payload = await collectCharacterSheetRoomBackup({
+        includeSettings: includeBackupSettings,
+        includeCategories: includeBackupCategories,
+        includeGlossary: includeBackupGlossary,
+        includeCompendium: includeBackupCompendium,
+      });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `character_sheet_room_backup_${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast("房間全備份已匯出下載");
+    } catch {
+      showToast("匯出房間備份失敗");
+    }
+  };
+
+  // Restore room backup or legacy glossary JSON using selected merge or overwrite mode
+  const handleImportRoomBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        const parsed = JSON.parse(ev.target?.result as string);
+        const restored = await restoreCharacterSheetRoomBackup(
+          parsed,
+          {
+            includeSettings: includeBackupSettings,
+            includeCategories: includeBackupCategories,
+            includeGlossary: includeBackupGlossary,
+            includeCompendium: includeBackupCompendium,
+          },
+          backupRestoreMode
+        );
+        if (restored.length > 0) {
+          showToast(`已還原：${restored.join("、")}`);
+        } else {
+          showToast("檔案內無符合已勾選項目的資料");
+        }
+      } catch {
+        showToast("匯入失敗，請確認備份 JSON 格式");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
   useEffect(() => {
     localStorage.setItem("bulkEditorViewMode", viewMode);
   }, [viewMode]);
@@ -731,7 +810,15 @@ export default function BulkEditor() {
             >
               <LayersIcon className="size-4" />
             </Button>
-
+            <Button
+              size="icon"
+              variant="outline"
+              onClick={() => openGlossaryModal()}
+              className="h-8 w-8 rounded-full shadow-sm transition-opacity hover:opacity-80 border-mirage-200 dark:border-mirage-800 text-[#bb99ff]"
+              title="房間關鍵詞庫"
+            >
+              <BookOpenIcon className="size-4" />
+            </Button>
             <Button
               size="icon"
               variant={isGlobalSettingsOpen ? "ghost" : "outline"}
@@ -886,6 +973,15 @@ export default function BulkEditor() {
                   updateSettingMetadata(AUTO_SPELLBOOK_REST_METADATA_ID, next, "ROOM");
                 }}
               />
+              <SettingsToggleRow
+                label="背包採用簡易免算負重模式"
+                checked={campaignSettings.ignoreEncumbrance}
+                onToggle={() => {
+                  const next = !campaignSettings.ignoreEncumbrance;
+                  setCampaignSettings((p) => ({ ...p, ignoreEncumbrance: next }));
+                  updateSettingMetadata(IGNORE_ENCUMBRANCE_METADATA_ID, next, "ROOM");
+                }}
+              />
             </div>
 
             {/* Section 3: Canvas Health Bars & Name Tags */}
@@ -937,6 +1033,128 @@ export default function BulkEditor() {
                   updateSettingMetadata(SHOW_BARS_METADATA_ID, next, "ROOM");
                 }}
               />
+            </div>
+
+            {/* Section 4: Room-wide Backup & Restore */}
+            <div className="flex flex-col gap-2 pt-2 border-t border-mirage-100 dark:border-mirage-800">
+              <input
+                ref={roomBackupInputRef}
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={handleImportRoomBackup}
+              />
+              <span className="text-[10px] font-black text-mirage-400 ml-1">
+                房間設定與詞庫全備份
+              </span>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  {
+                    label: "規則與顯示設定",
+                    checked: includeBackupSettings,
+                    toggle: () => setIncludeBackupSettings((p) => !p),
+                  },
+                  {
+                    label: "角色分類標籤",
+                    checked: includeBackupCategories,
+                    toggle: () => setIncludeBackupCategories((p) => !p),
+                  },
+                  {
+                    label: "自訂規則詞庫",
+                    checked: includeBackupGlossary,
+                    toggle: () => setIncludeBackupGlossary((p) => !p),
+                  },
+                  {
+                    label: "共用動作法術詞典",
+                    checked: includeBackupCompendium,
+                    toggle: () => setIncludeBackupCompendium((p) => !p),
+                  },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      opt.toggle();
+                    }}
+                    className={cn(
+                      "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors outline-none",
+                      opt.checked
+                        ? "bg-[#bb99ff]/15 border-[#bb99ff]/60 text-mirage-900 dark:text-white"
+                        : "bg-mirage-50 dark:bg-mirage-950/70 border-mirage-200/70 dark:border-mirage-800 text-mirage-400"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "w-3.5 h-3.5 rounded-full flex items-center justify-center border shrink-0",
+                        opt.checked
+                          ? "bg-[#bb99ff] border-[#bb99ff] text-slate-950"
+                          : "border-mirage-300 dark:border-mirage-700"
+                      )}
+                    >
+                      {opt.checked && <CheckIcon className="size-2.5" />}
+                    </span>
+                    <span className="truncate">{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1 bg-mirage-100 dark:bg-mirage-950 p-1 rounded-full">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setBackupRestoreMode("merge");
+                  }}
+                  className={cn(
+                    "h-6 rounded-full text-[11px] font-black transition-all outline-none",
+                    backupRestoreMode === "merge"
+                      ? "bg-emerald-500 text-slate-950 shadow-sm"
+                      : "text-mirage-500"
+                  )}
+                >
+                  還原：合併保留
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setBackupRestoreMode("overwrite");
+                  }}
+                  className={cn(
+                    "h-6 rounded-full text-[11px] font-black transition-all outline-none",
+                    backupRestoreMode === "overwrite"
+                      ? "bg-rose-500 text-white shadow-sm"
+                      : "text-mirage-500"
+                  )}
+                >
+                  還原：完全覆蓋
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExportRoomBackup}
+                  style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
+                  className="h-8 rounded-full text-xs font-black flex items-center justify-center gap-1.5 shadow-sm hover:opacity-90 transition-opacity outline-none"
+                >
+                  <DownloadIcon className="size-3.5" />
+                  <span>匯出全備份</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    roomBackupInputRef.current?.click();
+                  }}
+                  className="h-8 rounded-full text-xs font-black flex items-center justify-center gap-1.5 bg-mirage-100 dark:bg-mirage-800 hover:bg-mirage-200 dark:hover:bg-mirage-700 text-mirage-800 dark:text-mirage-100 border border-mirage-200 dark:border-mirage-700 transition-colors outline-none"
+                >
+                  <UploadIcon className="size-3.5" />
+                  <span>匯入還原</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

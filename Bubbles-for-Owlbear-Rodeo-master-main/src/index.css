@@ -2,62 +2,30 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 👑 徹底隱藏全域的白色捲動條 (包含 html 與 body) */
+/* Hide outer document scrollbars to match OBR extension frame */
 html, body {
-  scrollbar-width: none; /* 支援 Firefox */
-  -ms-overflow-style: none; /* 支援 IE and Edge */
-  background-color: transparent; /* 避免視窗邊緣出現白底 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  background-color: transparent;
 }
 
 html::-webkit-scrollbar, body::-webkit-scrollbar {
-  display: none; /* 支援 Chrome, Safari, Edge, Opera */
-}
-
-/* 隱藏滾動條但保持滾動功能 (給內部區塊使用) */
-.no-scrollbar::-webkit-scrollbar {
   display: none;
 }
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
 
-/* 徹底隱藏 Number Input 的上下箭頭 */
+/* Hide number input spin arrows */
 input[type='number']::-webkit-inner-spin-button,
 input[type='number']::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+
 input[type='number'] {
   -moz-appearance: textfield;
   appearance: textfield;
 }
-/* Custom scrollbar for editor textareas and modal lists */
-.editor-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(156, 129, 216, 0.55) rgba(0, 0, 0, 0.18);
-}
 
-.editor-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.editor-scrollbar::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.15);
-  border-radius: 9999px;
-  margin: 4px 0;
-}
-
-.editor-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(156, 129, 216, 0.55);
-  border-radius: 9999px;
-}
-
-.editor-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 129, 216, 0.9);
-}
-/* Unified sleek thin scrollbars matching Owlbear Rodeo dark and light themes */
+/* Unified sleek scrollbars across light and dark themes */
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(187, 153, 255, 0.35) transparent;
@@ -84,12 +52,14 @@ input[type='number'] {
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: rgba(187, 153, 255, 0.7);
+  background: rgba(187, 153, 255, 0.72);
 }
 
+/* Reserve stable gutter space so scrollbars never squeeze forms */
 .editor-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(187, 153, 255, 0.42) transparent;
+  scrollbar-gutter: stable;
 }
 
 .no-scrollbar {
@@ -99,4 +69,86 @@ input[type='number'] {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Gentle animated glass refraction and arcane shimmer themes for transformation forms */
+@keyframes formGlassDrift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.form-glass-surface {
+  background-size: 220% 220%;
+  animation: formGlassDrift 10s ease-in-out infinite;
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+}
+
+.form-glass-pill {
+  background-size: 200% 200%;
+  animation: formGlassDrift 9s ease-in-out infinite;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+/* 1. Prismatic Glass */
+.form-fx-prism-bg {
+  background-image: linear-gradient(125deg, rgba(167, 139, 250, 0.26) 0%, rgba(56, 189, 248, 0.22) 38%, rgba(244, 114, 182, 0.24) 72%, rgba(167, 139, 250, 0.26) 100%);
+}
+.form-fx-prism-pill {
+  background-image: linear-gradient(125deg, #a78bfa 0%, #38bdf8 50%, #f472b6 100%);
+}
+
+/* 2. Ember Glass */
+.form-fx-ember-bg {
+  background-image: linear-gradient(125deg, rgba(244, 63, 94, 0.26) 0%, rgba(251, 146, 60, 0.22) 48%, rgba(190, 18, 60, 0.24) 100%);
+}
+.form-fx-ember-pill {
+  background-image: linear-gradient(125deg, #e11d48 0%, #f97316 55%, #fb7185 100%);
+}
+
+/* 3. Verdant Aurora */
+.form-fx-aurora-bg {
+  background-image: linear-gradient(125deg, rgba(16, 185, 129, 0.25) 0%, rgba(45, 212, 191, 0.22) 50%, rgba(132, 204, 22, 0.2) 100%);
+}
+.form-fx-aurora-pill {
+  background-image: linear-gradient(125deg, #059669 0%, #14b8a6 55%, #34d399 100%);
+}
+
+/* 4. Stardust Glass */
+.form-fx-stardust-bg {
+  background-image: linear-gradient(125deg, rgba(59, 130, 246, 0.25) 0%, rgba(99, 102, 241, 0.25) 50%, rgba(56, 189, 248, 0.24) 100%);
+}
+.form-fx-stardust-pill {
+  background-image: linear-gradient(125deg, #2563eb 0%, #6366f1 52%, #38bdf8 100%);
+}
+
+/* 5. Obsidian Gold */
+.form-fx-gold-bg {
+  background-image: linear-gradient(125deg, rgba(245, 158, 11, 0.24) 0%, rgba(254, 240, 138, 0.22) 48%, rgba(180, 83, 9, 0.24) 100%);
+}
+.form-fx-gold-pill {
+  background-image: linear-gradient(125deg, #d97706 0%, #facc15 52%, #f59e0b 100%);
+}
+
+/* 6. Mithril Frost */
+.form-fx-frost-bg {
+  background-image: linear-gradient(125deg, rgba(34, 211, 238, 0.24) 0%, rgba(224, 242, 254, 0.26) 48%, rgba(129, 140, 248, 0.24) 100%);
+}
+.form-fx-frost-pill {
+  background-image: linear-gradient(125deg, #06b6d4 0%, #7dd3fc 52%, #818cf8 100%);
+}
+
+/* 7. Umbral Silver */
+.form-fx-umbral-bg {
+  background-image: linear-gradient(125deg, rgba(148, 163, 184, 0.24) 0%, rgba(196, 181, 253, 0.22) 50%, rgba(71, 85, 105, 0.28) 100%);
+}
+.form-fx-umbral-pill {
+  background-image: linear-gradient(125deg, #475569 0%, #94a3b8 50%, #a78bfa 100%);
 }

@@ -18,7 +18,11 @@ import {
   DEFAULT_CAMPAIGN_SETTINGS,
   parseCampaignSettings,
 } from "@/metadataHelpers/settingMetadataHelpers";
-import { getPluginMetadata } from "@/metadataHelpers/metadataHelpers";
+import {
+  getPluginMetadata,
+  hasRoomCompendium,
+  readRoomCompendium,
+} from "@/metadataHelpers/metadataHelpers";
 import { XP_THRESHOLDS } from "@/constants/dndSettings";
 import {
   PersonIcon,
@@ -30,6 +34,13 @@ import {
   SunIcon,
   UpdateIcon,
 } from "@radix-ui/react-icons";
+import {
+  computeEffectiveStats,
+  extractLinkedStatuses,
+  formatLinkedStatusDuration,
+  getFormVisualTheme,
+  INITIATIVE_METADATA_ID,
+} from "@/characterSheet/SheetComponents";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import CharacterSheetApp from "@/characterSheet/CharacterSheetApp";
 import { cn } from "@/lib/utils";
@@ -125,15 +136,30 @@ export default function App() {
 
   const generateItemsHash = (items: any[]) => {
     const spellsKey = getPluginId("spells");
+    const actionsKey = getPluginId("actions");
     return items
       .map((i) => {
         const m = (i.metadata[PLUGIN_METADATA_ID] as any) || {};
         const n = (i.metadata[getPluginId(NAME_METADATA_ID)] as string) || "";
-        const concEntry = Object.keys(i.metadata || {})
+        const spellEntries = Object.keys(i.metadata || {})
           .filter((k) => k.startsWith(`${spellsKey}_`))
+          .map((k) => i.metadata[k]);
+        const concEntry = spellEntries.find((sp: any) => sp?.isConcentration && sp?.isConcentrating);
+        const buffHash = spellEntries
+          .filter((sp: any) => sp?.isBuffActive)
+          .map((sp: any) => sp.id)
+          .join(",");
+        const formHash = Object.keys(i.metadata || {})
+          .filter((k) => k.startsWith(`${actionsKey}_`))
           .map((k) => i.metadata[k])
-          .find((sp: any) => sp?.isConcentration && sp?.isConcentrating);
-        return `${i.id}|${i.visible}|${i.text?.plainText || i.name}|${n}|${m.sheetCategory || ""}|${m.sheetPermission || ""}|${m[HEALTH_METADATA_ID] || 0}|${m[MAX_HEALTH_METADATA_ID] || 0}|${m[TEMP_HEALTH_METADATA_ID] || 0}|${m[ARMOR_CLASS_METADATA_ID] || 0}|${m[LEVEL_METADATA_ID] || 1}|${m.xp || 0}|${m.heroicInspiration ? 1 : 0}|${concEntry?.id || ""}`;
+          .filter((act: any) => act?.isFormActive || act?.isPassiveActive === false)
+          .map((act: any) => `${act.id}:${act.activeFormId || ""}:${act.isPassiveActive === false ? 0 : 1}`)
+          .join(",");
+        const initStatuses = (i.metadata?.[INITIATIVE_METADATA_ID] as any)?.statuses;
+        const statusHash = Array.isArray(initStatuses)
+          ? initStatuses.map((s: any) => `${s.name}:${s.duration}`).join(",")
+          : "";
+        return `${i.id}|${i.visible}|${i.text?.plainText || i.name}|${n}|${m.sheetCategory || ""}|${m.sheetPermission || ""}|${m[HEALTH_METADATA_ID] || 0}|${m[MAX_HEALTH_METADATA_ID] || 0}|${m[TEMP_HEALTH_METADATA_ID] || 0}|${m[ARMOR_CLASS_METADATA_ID] || 0}|${m[LEVEL_METADATA_ID] || 1}|${m.xp || 0}|${m.exhaustion || 0}|${m.heroicInspiration ? 1 : 0}|${concEntry?.id || ""}|${buffHash}|${formHash}|${statusHash}`;
       })
       .join("||");
   };
@@ -171,10 +197,7 @@ export default function App() {
         const savedClaim = localStorage.getItem(getClaimStorageKey(OBR.room.id, currentPlayerId));
         if (savedClaim) setClaimedTokenId(savedClaim);
 
-        const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || {
-          actions: {},
-          spells: {},
-        };
+        const currentCompendium = readRoomCompendium(roomMeta) as Compendium;
         setCompendium(currentCompendium);
         compendiumRef.current = currentCompendium;
         setCampaignSettings(parseCampaignSettings(getPluginMetadata(roomMeta)));
@@ -204,11 +227,13 @@ export default function App() {
           OBR.room.onMetadataChange((meta) => {
             if (!isMounted) return;
             setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
-            if (meta[COMPENDIUM_META_ID]) {
-              const newCompendium = meta[COMPENDIUM_META_ID] as Compendium;
-              setCompendium(newCompendium);
-              compendiumRef.current = newCompendium;
-              setTokens((prevTokens) => parseItems(prevTokens.map((t) => t.item), newCompendium));
+            if (hasRoomCompendium(meta)) {
+              const newCompendium = readRoomCompendium(meta) as Compendium;
+              if (JSON.stringify(newCompendium) !== JSON.stringify(compendiumRef.current)) {
+                setCompendium(newCompendium);
+                compendiumRef.current = newCompendium;
+                setTokens((prevTokens) => parseItems(prevTokens.map((t) => t.item), newCompendium));
+              }
             }
           }),
           OBR.scene.onMetadataChange((meta) => {
@@ -551,13 +576,40 @@ export default function App() {
     const health = meta[HEALTH_METADATA_ID] ?? t.health;
     const maxHealth = meta[MAX_HEALTH_METADATA_ID] ?? t.maxHealth;
     const tempHealth = meta[TEMP_HEALTH_METADATA_ID] ?? t.tempHealth;
-    const ac = meta[ARMOR_CLASS_METADATA_ID] ?? t.armorClass;
+    const baseAc = meta[ARMOR_CLASS_METADATA_ID] ?? t.armorClass;
+    const linkedStatuses = extractLinkedStatuses(t.item);
+    const activeCondIds = linkedStatuses
+      .map((s) => s.conditionId)
+      .filter((c): c is string => Boolean(c));
+    const effStats = computeEffectiveStats(
+      t.abilities,
+      baseAc,
+      t.actions || [],
+      t.spells || [],
+      Number(meta.exhaustion) || 0,
+      activeCondIds
+    );
+    const effectiveAc = effStats.effectiveAC;
+    const hasAcBonus = effectiveAc !== baseAc;
+    const activeForm = effStats.activeForm;
+    const activeFormTheme = activeForm ? getFormVisualTheme(activeForm.formTheme) : null;
+
     const isDead = maxHealth > 0 && health <= 0;
     const isLowHp = maxHealth > 0 && health > 0 && health / maxHealth <= 0.25;
     const levelUpReady = canTokenLevelUp(t);
     const heroicInspiration = Boolean(meta.heroicInspiration);
     const concSpell = (t.spells || []).find((s) => s.isConcentration && s.isConcentrating);
     const healthPercent = Math.max(0, Math.min(100, (health / Math.max(1, maxHealth)) * 100));
+
+    const hasAlertStrip = Boolean(
+      levelUpReady ||
+        isDead ||
+        isLowHp ||
+        activeForm ||
+        concSpell ||
+        heroicInspiration ||
+        linkedStatuses.length > 0
+    );
 
     return (
       <div
@@ -608,8 +660,15 @@ export default function App() {
                   臨時 {tempHealth}
                 </span>
               )}
-              <span className="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-300 border border-blue-500/25 text-[11px] font-black">
-                AC {ac}
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded-full border text-[11px] font-black",
+                  hasAcBonus
+                    ? "bg-[#bb99ff]/20 text-[#7c3aed] dark:text-[#d8b4fe] border-[#bb99ff]/45"
+                    : "bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/25"
+                )}
+              >
+                AC {effectiveAc}
               </span>
             </div>
           </div>
@@ -648,8 +707,8 @@ export default function App() {
           />
         </div>
 
-        {/* Live tactical status alerts */}
-        {(levelUpReady || isDead || isLowHp || concSpell || heroicInspiration) && (
+        {/* Live tactical status alerts synced with battlefield statuses */}
+        {hasAlertStrip && (
           <div className="flex items-center gap-1.5 flex-wrap mt-2.5 pt-2 border-t border-mirage-100 dark:border-mirage-800">
             {levelUpReady && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black animate-pulse">
@@ -667,6 +726,16 @@ export default function App() {
                 生命危急
               </span>
             )}
+            {activeForm && activeFormTheme && (
+              <span
+                className={cn(
+                  "px-2.5 py-0.5 rounded-full text-[11px] font-black truncate max-w-[160px]",
+                  activeFormTheme.badge
+                )}
+              >
+                {activeForm.formName || effStats.activeFormActionName}
+              </span>
+            )}
             {concSpell && (
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-400/40 text-[11px] font-black truncate max-w-[180px]">
                 專注：{concSpell.name}
@@ -678,6 +747,29 @@ export default function App() {
                 <span>英雄激勵</span>
               </span>
             )}
+            {linkedStatuses.map((st) => {
+              const dur = formatLinkedStatusDuration(st);
+              const isBuff = st.tone === "buff" || st.name === "祝福" || st.name === "隱形";
+              const isDebuff =
+                st.tone === "debuff" ||
+                ["中毒", "恐慌", "目盲", "耳聾", "倒地", "詛咒"].includes(st.name);
+              return (
+                <span
+                  key={st.name}
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-black",
+                    isBuff
+                      ? "bg-emerald-500/15 text-emerald-500 dark:text-emerald-300 border-emerald-400/40"
+                      : isDebuff
+                      ? "bg-amber-500/15 text-amber-500 dark:text-amber-300 border-amber-400/40"
+                      : "bg-rose-500/15 text-rose-500 dark:text-rose-300 border-rose-400/40"
+                  )}
+                >
+                  <span>{st.name}</span>
+                  {dur && <span className="font-mono text-[9.5px] opacity-80">{dur}</span>}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>

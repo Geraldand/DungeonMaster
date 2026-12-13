@@ -1,18 +1,23 @@
 // File: src/characterSheet/tabs/StatsTab.tsx
 import React, { useState } from "react";
-import { getMergedArray } from "@/metadataHelpers/metadataHelpers";
+import { createPortal } from "react-dom";
+import { getMergedArray, readChunkedMetadataValue } from "@/metadataHelpers/metadataHelpers";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import { useTokenState, useTokenDispatch } from "../TokenContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { UploadIcon, Cross2Icon } from "@radix-ui/react-icons";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { UploadIcon, Cross2Icon, CheckIcon, QuestionMarkCircledIcon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { rollDice } from "../diceLink";
 import {
   playClickSound,
   handleNumberWheel,
   computeEffectiveStats,
+  resolveRollAdvantage,
+  extractLinkedStatuses,
+  analyzeConditionImpacts,
   FloatingHoverCard,
   SpeedBootIcon,
   EyeVisionIcon,
@@ -23,7 +28,8 @@ import {
   LanguageBubbleIcon,
   SettingsSliderIcon,
   getUnifiedSpells,
-  ExhaustionFlameIcon
+  ExhaustionFlameIcon,
+  DiceD20Icon
 } from "../SheetComponents";
 import {
   ABILITY_NAMES,
@@ -31,9 +37,15 @@ import {
   SKILL_GROUPS,
   SKILLS_INFO,
   DAMAGE_TYPES,
-  CONDITIONS_2024
+  CONDITIONS_2024,
+  CREATURE_SIZE_LABELS,
+  SPECIES_PRESETS,
+  WEAPON_PROF_OPTIONS,
+  ARMOR_PROF_OPTIONS,
+  TOOL_PROF_OPTIONS,
+  evaluateEquippedArmorStatus
 } from "@/constants/dndSettings";
-import { CharacterTraitsConfig } from "@/metadataHelpers/TokenType";
+import { CharacterTraitsConfig, CreatureSize } from "@/metadataHelpers/TokenType";
 import {
   ABILITIES_METADATA_ID,
   SAVES_METADATA_ID,
@@ -66,6 +78,16 @@ const SKILL_ABILITY_FILTERS = [
 
 const QUICK_LANGUAGES = ["通用語", "精靈語", "矮人語", "龍語", "巨人語", "地精語", "煉獄語", "深淵語", "天界語", "木族語", "地底通用語"];
 
+const SIZE_ORDER: CreatureSize[] = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
+const SIZE_CARRY_MULT: Record<CreatureSize, number> = {
+  tiny: 0.5,
+  small: 1,
+  medium: 1,
+  large: 2,
+  huge: 4,
+  gargantuan: 8
+};
+
 export default function StatsTab() {
   const { token, name, role, sheetPermission, isReadOnly, syncGroupId } = useTokenState();
   const { updateTokenData, updateMultipleTokenData, syncToGroup } = useTokenDispatch() as any;
@@ -73,7 +95,7 @@ export default function StatsTab() {
   const [skillAbilityFilter, setSkillAbilityFilter] = useState<string>("all");
   const [traitsModalOpen, setTraitsModalOpen] = useState(false);
   const [traitsDraft, setTraitsDraft] = useState<CharacterTraitsConfig>({});
-  const [traitsTab, setTraitsTab] = useState<"speed_sense" | "defense" | "cond_lang">("speed_sense");
+  const [traitsTab, setTraitsTab] = useState<"identity" | "speed_sense" | "defense" | "prof_lang">("identity");
 
   const rawMetadata = (token.item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
   const traits: CharacterTraitsConfig = rawMetadata.characterTraits || {};
@@ -81,6 +103,11 @@ export default function StatsTab() {
     ? rawMetadata.revealedInfo
     : [];
   const isGmReadonlyMode = role === "GM" && sheetPermission === "readonly";
+
+  // Read live battlefield statuses from the linked initiative/status tracker extension
+  const linkedStatuses = extractLinkedStatuses(token.item);
+  const conditionImpacts = analyzeConditionImpacts(linkedStatuses);
+  const activeConditions = conditionImpacts.conditionIds;
 
   const isTraitRevealed = (
     key: "speed" | "senses" | "defense" | "conditionImmunities" | "languages"
@@ -124,35 +151,84 @@ export default function StatsTab() {
       });
     }
   };
+
   const exhaustion = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
   const effectiveStats = computeEffectiveStats(
     token.abilities,
     token.armorClass,
     token.actions || [],
     token.spells || [],
-    exhaustion
+    exhaustion,
+    activeConditions
   );
   const { effectiveAbilities, overriddenAbilities, passiveTotals, activeForm } = effectiveStats;
 
+  const armorStatus = evaluateEquippedArmorStatus(
+    token.inventory || [],
+    traits,
+    effectiveAbilities.str
+  );
+  const hasArmorUnproficient = armorStatus.unproficientItems.length > 0;
+  const hasZeroSpeedCondition = conditionImpacts.zeroSpeedReasons.length > 0;
+  const isAutoFailStrDex = conditionImpacts.autoFailStrDexReasons.length > 0;
+  const hasAbilityCheckCondDisadv =
+    activeConditions.includes("poisoned") || activeConditions.includes("frightened");
+
   const baseWalkSpeed = Number(traits.walkSpeed) || 0;
-  const effectiveWalkSpeed =
+  const totalSpeedDelta = passiveTotals.speedBonus - armorStatus.speedPenalty;
+  const rawWalkSpeed =
     baseWalkSpeed > 0
-      ? Math.max(0, baseWalkSpeed + passiveTotals.speedBonus)
-      : passiveTotals.speedBonus > 0
-      ? Math.max(0, 30 + passiveTotals.speedBonus)
+      ? Math.max(0, baseWalkSpeed + totalSpeedDelta)
+      : totalSpeedDelta > 0
+      ? Math.max(0, 30 + totalSpeedDelta)
       : 0;
+  const effectiveWalkSpeed = hasZeroSpeedCondition ? 0 : rawWalkSpeed;
+
+  // Jump distances and carrying/push-drag limits derived from Strength and size
+  const effectiveStr = effectiveAbilities.str;
+  const strMod = getAbilityModifier(effectiveStr);
+  const baseSizeIdx = Math.max(0, SIZE_ORDER.indexOf(traits.size || "medium"));
+  const effectiveSizeKey =
+    SIZE_ORDER[Math.min(SIZE_ORDER.length - 1, baseSizeIdx + (traits.powerfulBuild ? 1 : 0))];
+  const carryMult = SIZE_CARRY_MULT[effectiveSizeKey] || 1;
+  const carryLimitLb = Math.round(effectiveStr * 15 * carryMult);
+  const pushDragLimitLb = Math.round(effectiveStr * 30 * carryMult);
+  const runningLongJump = Math.max(0, effectiveStr);
+  const standingLongJump = Math.max(0, Math.floor(effectiveStr / 2));
+  const runningHighJump = Math.max(0, 3 + strMod);
 
   const speedEntries: { label: string; detail: string; highlight?: boolean }[] = [];
-  if (baseWalkSpeed > 0 || passiveTotals.speedBonus !== 0) {
+  if (baseWalkSpeed > 0 || totalSpeedDelta !== 0 || hasZeroSpeedCondition) {
     speedEntries.push({
       label: "步行速度",
-      detail: `${effectiveWalkSpeed} 呎`,
-      highlight: passiveTotals.speedBonus !== 0
+      detail: hasZeroSpeedCondition && rawWalkSpeed > 0 ? `0 呎（原 ${rawWalkSpeed} 呎）` : `${effectiveWalkSpeed} 呎`,
+      highlight: totalSpeedDelta !== 0 || hasZeroSpeedCondition
+    });
+  }
+  if (hasZeroSpeedCondition) {
+    speedEntries.push({
+      label: `無法移動：${conditionImpacts.zeroSpeedReasons.join("、")}`,
+      detail: "速度歸零",
+      highlight: true
+    });
+  }
+  if (conditionImpacts.isProne) {
+    speedEntries.push({
+      label: "倒地狀態",
+      detail: "起身耗半速",
+      highlight: true
     });
   }
   passiveTotals.speedSources.forEach(s => {
     speedEntries.push({ label: s.label, detail: s.detail, highlight: true });
   });
+  if (armorStatus.speedPenalty > 0) {
+    speedEntries.push({
+      label: `重甲力量不足：${armorStatus.underStrItems.join("、")}`,
+      detail: `-${armorStatus.speedPenalty} 呎`,
+      highlight: true
+    });
+  }
   if (traits.flySpeed) speedEntries.push({ label: "飛行速度", detail: `${traits.flySpeed} 呎` });
   if (traits.swimSpeed) speedEntries.push({ label: "游泳速度", detail: `${traits.swimSpeed} 呎` });
   if (traits.climbSpeed) speedEntries.push({ label: "攀爬速度", detail: `${traits.climbSpeed} 呎` });
@@ -191,11 +267,39 @@ export default function StatsTab() {
     .split(/[、,，\s]+/)
     .map(s => s.trim())
     .filter(Boolean);
-  const proficienciesText = (traits.proficiencies || "").trim();
+
+  const weaponProfSummary = [
+    ...(traits.weaponProficiencies || []).map(
+      id => WEAPON_PROF_OPTIONS.find(o => o.id === id)?.label || id
+    ),
+    ...(traits.customWeaponProficiencies || "")
+      .split(/[、,，\n]+/)
+      .map(s => s.trim())
+      .filter(Boolean)
+  ];
+  const armorProfSummary = (traits.armorProficiencies || []).map(
+    id => ARMOR_PROF_OPTIONS.find(o => o.id === id)?.label || id
+  );
+  const toolProfList = (traits.toolProficiencies || [])
+    .map(id => TOOL_PROF_OPTIONS.find(o => o.id === id))
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  const legacyProfText = (traits.proficiencies || "").trim();
+
+  const classTag = (traits.className || "").trim();
+  const subclassTag = (traits.subclassName || "").trim();
+  const speciesTag = (traits.species || "").trim();
+  const sizeTag = traits.size ? CREATURE_SIZE_LABELS[traits.size] : "";
+  const hasIdentityInfo = Boolean(classTag || subclassTag || speciesTag || (traits.size && traits.size !== "medium"));
 
   const openTraitsEditor = () => {
     playClickSound();
     setTraitsDraft({
+      species: traits.species || "",
+      className: traits.className || "",
+      subclassName: traits.subclassName || "",
+      jackOfAllTrades: Boolean(traits.jackOfAllTrades),
+      size: traits.size || "medium",
+      powerfulBuild: Boolean(traits.powerfulBuild),
       walkSpeed: traits.walkSpeed ?? 30,
       flySpeed: traits.flySpeed ?? 0,
       swimSpeed: traits.swimSpeed ?? 0,
@@ -210,12 +314,45 @@ export default function StatsTab() {
       damageVulnerabilities: [...(traits.damageVulnerabilities || [])],
       conditionImmunities: [...(traits.conditionImmunities || [])],
       languages: traits.languages || "通用語",
-      proficiencies: traits.proficiencies || ""
+      proficiencies: traits.proficiencies || "",
+      proficienciesConfigured: Boolean(traits.proficienciesConfigured),
+      weaponProficiencies: [...(traits.weaponProficiencies || [])],
+      customWeaponProficiencies: traits.customWeaponProficiencies || "",
+      armorProficiencies: [...(traits.armorProficiencies || [])],
+      toolProficiencies: [...(traits.toolProficiencies || [])]
     });
     setTraitsModalOpen(true);
   };
 
-  // Cycle damage type in traits modal: none -> resistance -> immunity -> vulnerability -> none
+  const applySpeciesPreset = (presetId: string) => {
+    const preset = SPECIES_PRESETS.find(p => p.id === presetId);
+    if (!preset) return;
+    playClickSound();
+    const mergedRes = Array.from(
+      new Set([...(traitsDraft.damageResistances || []), ...(preset.resistances || [])])
+    );
+    setTraitsDraft(prev => ({
+      ...prev,
+      species: preset.name,
+      size: preset.size,
+      walkSpeed: preset.walkSpeed,
+      darkvision: preset.darkvision,
+      powerfulBuild: Boolean(preset.powerfulBuild),
+      languages: preset.languages,
+      damageResistances: mergedRes
+    }));
+  };
+
+  const toggleDraftArray = (
+    field: "weaponProficiencies" | "armorProficiencies" | "toolProficiencies",
+    id: string
+  ) => {
+    playClickSound();
+    const cur = traitsDraft[field] || [];
+    const next = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id];
+    setTraitsDraft({ ...traitsDraft, [field]: next, proficienciesConfigured: true });
+  };
+
   const cycleTraitDamageAffinity = (dmgKey: string) => {
     playClickSound();
     const res = traitsDraft.damageResistances || [];
@@ -266,7 +403,16 @@ export default function StatsTab() {
 
   const handleSaveTraits = () => {
     playClickSound();
-    updateTokenData("characterTraits", traitsDraft);
+    const hasAnyProf =
+      (traitsDraft.weaponProficiencies || []).length > 0 ||
+      (traitsDraft.armorProficiencies || []).length > 0 ||
+      (traitsDraft.toolProficiencies || []).length > 0 ||
+      Boolean((traitsDraft.customWeaponProficiencies || "").trim());
+
+    updateTokenData("characterTraits", {
+      ...traitsDraft,
+      proficienciesConfigured: traitsDraft.proficienciesConfigured || hasAnyProf
+    });
     setTraitsModalOpen(false);
   };
 
@@ -303,6 +449,9 @@ export default function StatsTab() {
         if (json.pactMagic) updates["pactMagic"] = json.pactMagic;
         if (json.inventory) updates["inventory"] = json.inventory;
         if (json.currency) updates["currency"] = json.currency;
+        if (Array.isArray(json.extradimensionalCategories)) {
+          updates["extradimensionalCategories"] = json.extradimensionalCategories;
+        }
         if (json.trackers) updates["trackers"] = json.trackers;
         if (json.journalCards) updates["journalCards"] = json.journalCards;
 
@@ -328,7 +477,7 @@ export default function StatsTab() {
 
         await updateMultipleTokenData(updates);
         alert("角色所有資料已完整匯入成功！");
-      } catch (err) {
+      } catch {
         alert("匯入失敗，請確認 JSON 檔案格式是否正確。");
       }
     };
@@ -341,12 +490,22 @@ export default function StatsTab() {
 
     const trackers = getMergedArray<any>(token.item, getPluginId("trackers"), "trackers");
     const journalCards = getMergedArray<any>(token.item, getPluginId("journalCards"), "journalCards");
+    const rawPortraitGallery =
+      readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitGallery")) ??
+      rawMetadata.portraitGallery;
+    const portraitGallery = Array.isArray(rawPortraitGallery) ? rawPortraitGallery : [];
+    const rawPortraitLore =
+      readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitLore")) ??
+      rawMetadata.portraitLore;
+    const portraitLore = typeof rawPortraitLore === "string" ? rawPortraitLore : "";
 
     const dataToExport = {
       abilities: token.abilities,
       saves: token.saves,
       skills: token.skills,
-      actions: token.actions,
+      actions: (token.actions || []).map(act =>
+        act.isFormActive ? { ...act, isFormActive: false, activeFormId: "" } : act
+      ),
       spells: getUnifiedSpells(token.spells || [], rawMetadata.spellbook || []),
       health: token.health,
       maxHealth: token.maxHealth,
@@ -364,6 +523,7 @@ export default function StatsTab() {
       pactMagic: rawMetadata.pactMagic,
       inventory: token.inventory,
       currency: token.currency,
+      extradimensionalCategories: rawMetadata.extradimensionalCategories || [],
       trackers: trackers,
       journalCards: journalCards,
 
@@ -374,8 +534,8 @@ export default function StatsTab() {
       currentHitDice: rawMetadata.currentHitDice !== undefined ? rawMetadata.currentHitDice : token.level,
       heroicInspiration: rawMetadata.heroicInspiration || false,
       roleplayAnchors: rawMetadata.roleplayAnchors,
-      portraitGallery: rawMetadata.portraitGallery || [],
-      portraitLore: rawMetadata.portraitLore || "",
+      portraitGallery: portraitGallery,
+      portraitLore: portraitLore,
       revealedInfo: rawMetadata.revealedInfo || [],
       hiddenTags: rawMetadata.hiddenTags || [],
       sheetCategory: rawMetadata.sheetCategory,
@@ -404,8 +564,11 @@ export default function StatsTab() {
       ? SKILL_GROUPS
       : SKILL_GROUPS.filter(g => g.ability === skillAbilityFilter);
 
+  const pb = getProficiencyBonus(token.level);
+  const halfPb = traits.jackOfAllTrades ? Math.floor(pb / 2) : 0;
+
   return (
-    <div className="m-0 flex flex-col gap-4">
+    <div className="m-0 flex flex-col gap-3.5">
       {exhaustion > 0 && (
         <div className="flex items-center justify-between px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-400/45 text-rose-300 text-xs font-black">
           <span className="inline-flex items-center gap-1.5">
@@ -418,17 +581,72 @@ export default function StatsTab() {
         </div>
       )}
 
+      {(hasArmorUnproficient || armorStatus.underStrItems.length > 0) && (
+        <div className="flex flex-col gap-1 px-3 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-600 dark:text-amber-300 text-[11px] font-bold">
+          {hasArmorUnproficient && (
+            <div>
+              未熟練護甲提醒：{armorStatus.unproficientItems.join("、")}（力敏檢定劣勢且無法施法）
+            </div>
+          )}
+          {armorStatus.underStrItems.length > 0 && (
+            <div>
+              力量不足：{armorStatus.underStrItems.join("、")}（速度已扣 10 呎）
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Clean Identity Strip: Class, Subclass, Species, Size */}
+      {hasIdentityInfo && (
+        <div className="flex items-center flex-wrap gap-1.5 px-1">
+          {classTag && (
+            <span className="px-2.5 py-0.5 rounded-full bg-[#bb99ff]/15 text-[#7c3aed] dark:text-[#d8b4fe] border border-[#bb99ff]/35 text-[11px] font-black">
+              {classTag}
+              {subclassTag ? `・${subclassTag}` : ""}
+            </span>
+          )}
+          {!classTag && subclassTag && (
+            <span className="px-2.5 py-0.5 rounded-full bg-[#bb99ff]/15 text-[#7c3aed] dark:text-[#d8b4fe] border border-[#bb99ff]/35 text-[11px] font-black">
+              {subclassTag}
+            </span>
+          )}
+          {speciesTag && (
+            <span className="px-2.5 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-400/30 text-[11px] font-bold">
+              {speciesTag}
+            </span>
+          )}
+          {sizeTag && (
+            <span className="px-2 py-0.5 rounded-full bg-mirage-200/70 dark:bg-mirage-800 text-mirage-600 dark:text-mirage-300 text-[10.5px] font-bold">
+              {sizeTag}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Six Core Abilities */}
       <div className="grid grid-cols-6 gap-2">
         {(Object.keys(ABILITY_NAMES) as Array<keyof typeof ABILITY_NAMES>).map(ab => {
           const isOverridden = overriddenAbilities[ab];
           const abilityInfo = ABILITIES_INFO[ab];
           const rawAbilityMod = getAbilityModifier(effectiveAbilities[ab]);
-          const activeMod = rawAbilityMod - passiveTotals.exhaustionD20Penalty;
-          const pb = getProficiencyBonus(token.level);
+          const activeMod = rawAbilityMod + halfPb - passiveTotals.exhaustionD20Penalty;
+          const isStrOrDex = ab === "str" || ab === "dex";
+          const armorDisadv = hasArmorUnproficient && isStrOrDex;
+          const saveAutoFails = isStrOrDex && isAutoFailStrDex;
+
+          const abilityCheckRollMode = resolveRollAdvantage(
+            false,
+            armorDisadv || hasAbilityCheckCondDisadv
+          );
+
           const saveExtra = passiveTotals.all_saves + passiveTotals.saves[ab];
           const saveAdv =
             passiveTotals.advantageTargets.all_saves || passiveTotals.advantageTargets.saves[ab];
+          const saveDisadv =
+            passiveTotals.disadvantageTargets.all_saves ||
+            passiveTotals.disadvantageTargets.saves[ab] ||
+            armorDisadv;
+          const saveRollMode = resolveRollAdvantage(saveAdv, saveDisadv);
           const totalSave =
             getSaveBonus(ab, effectiveAbilities, token.saves, token.level) + saveExtra;
           const saveExtraSources = [
@@ -441,13 +659,15 @@ export default function StatsTab() {
               key={ab}
               className={cn(
                 "flex flex-col items-center rounded-2xl p-2 shadow-sm border transition-colors",
-                isOverridden
+                saveAutoFails
+                  ? "bg-rose-500/10 border-rose-400/50"
+                  : isOverridden
                   ? "bg-[#bb99ff]/10 border-[#bb99ff]/40"
                   : "bg-mirage-100/50 dark:bg-mirage-900/40 border-transparent"
               )}
             >
               <FloatingHoverCard
-                cardWidth={240}
+                cardWidth={245}
                 content={
                   <div className="flex flex-col gap-1.5">
                     <div className="font-black text-[#bb99ff] flex items-center justify-between border-b border-white/10 pb-1">
@@ -464,18 +684,46 @@ export default function StatsTab() {
                       <div className="flex items-center justify-between">
                         <span className="text-gray-300">
                           {isOverridden
-                            ? `型態覆蓋 ${effectiveAbilities[ab]}，原值 ${token.abilities[ab]}`
+                            ? `型態 ${effectiveAbilities[ab]}・原 ${token.abilities[ab]}`
                             : `屬性值 ${token.abilities[ab]}`}
                         </span>
                         <span className="font-mono text-white">{formatModifier(rawAbilityMod)}</span>
                       </div>
+                      {halfPb > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-sky-300">萬事通半熟練</span>
+                          <span className="font-mono text-sky-300">{formatModifier(halfPb)}</span>
+                        </div>
+                      )}
                       {passiveTotals.exhaustionD20Penalty > 0 && (
                         <div className="flex items-center justify-between">
                           <span className="text-rose-300">力竭 Lv {exhaustion}</span>
                           <span className="font-mono text-rose-300">-{passiveTotals.exhaustionD20Penalty}</span>
                         </div>
                       )}
+                      {abilityCheckRollMode === "DISADVANTAGE" && (
+                        <div className="text-rose-300">
+                          {armorDisadv ? "未熟練護甲導致檢定劣勢" : "受異常狀態影響檢定劣勢"}
+                        </div>
+                      )}
                     </div>
+                    {ab === "str" && (
+                      <div className="border-t border-white/10 pt-1.5 flex flex-col gap-0.5 text-[11px] font-bold">
+                        <div className="text-[10px] font-black text-sky-300">跳躍與負重基準</div>
+                        <div className="flex justify-between text-gray-200">
+                          <span>跳遠</span>
+                          <span className="font-mono">助跑 {runningLongJump} 呎 / 原地 {standingLongJump} 呎</span>
+                        </div>
+                        <div className="flex justify-between text-gray-200">
+                          <span>助跑跳高</span>
+                          <span className="font-mono">{runningHighJump} 呎</span>
+                        </div>
+                        <div className="flex justify-between text-gray-200">
+                          <span>負重 / 推拉</span>
+                          <span className="font-mono">{carryLimitLb} / {pushDragLimitLb} 磅</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 }
               >
@@ -486,14 +734,24 @@ export default function StatsTab() {
                   <button
                     onClick={() => {
                       playClickSound();
-                      rollDice("1d20", activeMod, `${ABILITY_NAMES[ab]}檢定`);
+                      rollDice(
+                        "1d20",
+                        activeMod,
+                        `${ABILITY_NAMES[ab]}檢定`,
+                        token.item.id,
+                        abilityCheckRollMode,
+                        name
+                      );
                     }}
                     className={cn(
-                      "text-[17px] font-black my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500",
-                      isOverridden ? "text-[#bb99ff]" : "text-primary dark:text-primary-dark"
+                      "text-[17px] font-black my-0.5 leading-none cursor-pointer hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none hover:text-sky-500 flex items-center gap-0.5",
+                      isOverridden || halfPb > 0 ? "text-[#bb99ff]" : "text-primary dark:text-primary-dark"
                     )}
                   >
-                    {formatModifier(activeMod)}
+                    <span>{formatModifier(activeMod)}</span>
+                    {abilityCheckRollMode === "DISADVANTAGE" && (
+                      <span className="text-[9px] text-rose-400 font-black">劣</span>
+                    )}
                   </button>
                 </div>
               </FloatingHoverCard>
@@ -544,13 +802,18 @@ export default function StatsTab() {
                   className="w-3.5 h-3.5 rounded-full border-mirage-300 dark:border-mirage-700 data-[state=checked]:bg-primary data-[state=checked]:border-primary"
                 />
                 <FloatingHoverCard
-                  cardWidth={230}
+                  cardWidth={235}
                   content={
                     <div className="flex flex-col gap-1.5">
                       <div className="font-black text-[#bb99ff] flex items-center justify-between border-b border-white/10 pb-1">
                         <span>{ABILITY_NAMES[ab]}豁免</span>
                         <span className="font-mono">{formatModifier(totalSave)}</span>
                       </div>
+                      {saveAutoFails && (
+                        <div className="px-2 py-1 rounded-xl bg-rose-500/20 border border-rose-400/40 text-[11px] font-black text-rose-300">
+                          受 {conditionImpacts.autoFailStrDexReasons.join("、")} 影響，此豁免自動失敗
+                        </div>
+                      )}
                       <p className="text-gray-200 text-xs leading-relaxed">
                         {abilityInfo.saveDesc}
                       </p>
@@ -573,6 +836,12 @@ export default function StatsTab() {
                             <span className="font-mono text-emerald-300 shrink-0">{src.detail}</span>
                           </div>
                         ))}
+                        {conditionImpacts.hasBless && (
+                          <div className="text-emerald-300">祝福生效中：豁免可額外加 1d4</div>
+                        )}
+                        {armorDisadv && (
+                          <div className="text-amber-300">未熟練護甲導致豁免劣勢</div>
+                        )}
                       </div>
                     </div>
                   }
@@ -580,17 +849,27 @@ export default function StatsTab() {
                   <button
                     onClick={() => {
                       playClickSound();
-                      rollDice("1d20", totalSave, `${ABILITY_NAMES[ab]}豁免`, token.item.id, saveAdv ? "ADVANTAGE" : null, name);
+                      rollDice("1d20", totalSave, `${ABILITY_NAMES[ab]}豁免`, token.item.id, saveRollMode, name);
                     }}
                     className={cn(
                       "font-bold text-xs hover:text-sky-500 hover:scale-125 hover:-translate-y-0.5 transition-transform outline-none cursor-pointer flex items-center gap-0.5",
-                      saveExtra !== 0 || isOverridden
+                      saveAutoFails
+                        ? "text-rose-400 font-black"
+                        : saveExtra !== 0 || isOverridden
                         ? "text-[#bb99ff] font-black"
                         : "text-primary dark:text-primary-dark"
                     )}
                   >
-                    <span>{formatModifier(totalSave)}</span>
-                    {saveAdv && <span className="text-[9px] text-emerald-400 font-black">優</span>}
+                    <span className={cn(saveAutoFails && "line-through opacity-85")}>
+                      {formatModifier(totalSave)}
+                    </span>
+                    {saveAutoFails ? (
+                      <span className="text-[9px] text-rose-400 font-black">敗</span>
+                    ) : saveRollMode === "ADVANTAGE" ? (
+                      <span className="text-[9px] text-emerald-400 font-black">優</span>
+                    ) : saveRollMode === "DISADVANTAGE" ? (
+                      <span className="text-[9px] text-rose-400 font-black">劣</span>
+                    ) : null}
                   </button>
                 </FloatingHoverCard>
               </div>
@@ -609,9 +888,9 @@ export default function StatsTab() {
           const profState = token.skills[passive.key] || 0;
           const abKey = passive.ability as keyof typeof effectiveAbilities;
           const mod = getAbilityModifier(effectiveAbilities[abKey]);
-          const pb = getProficiencyBonus(token.level);
+          const profContrib = profState > 0 ? profState * pb : halfPb;
           const extra = passiveTotals.all_skills + (passiveTotals.skills[passive.key] || 0);
-          const passiveScore = 10 + mod + profState * pb + extra;
+          const passiveScore = 10 + mod + profContrib + extra;
 
           return (
             <div
@@ -624,7 +903,7 @@ export default function StatsTab() {
               <span
                 className={cn(
                   "text-base font-black",
-                  extra !== 0 || overriddenAbilities[abKey]
+                  extra !== 0 || overriddenAbilities[abKey] || (profState === 0 && halfPb > 0)
                     ? "text-[#bb99ff]"
                     : "text-mirage-500 dark:text-mirage-400"
                 )}
@@ -636,16 +915,23 @@ export default function StatsTab() {
         })}
       </div>
 
-      {/* Evenly distributed 5-column traits bar with DM one-click reveal in readonly mode */}
+      {/* Evenly distributed 5-column traits bar */}
       <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-white dark:bg-mirage-900/50 border border-mirage-200/70 dark:border-mirage-800/60 shadow-sm">
         <div className="flex-1 min-w-0 grid grid-cols-5 gap-1">
-          {/* Speed */}
+          {/* Speed + Jump info + Zero-speed/Prone Visual Indicators */}
           <FloatingHoverCard
             className="w-full"
-            cardWidth={220}
+            cardWidth={240}
             content={
               <div className="flex flex-col gap-1">
-                <div className="font-black text-sky-400 border-b border-white/10 pb-1">移動速度</div>
+                <div className="font-black text-sky-400 border-b border-white/10 pb-1 flex items-center justify-between">
+                  <span>移動與跳躍</span>
+                  {speciesTag && (
+                    <span className="text-[10px] text-gray-300">
+                      {speciesTag}・{CREATURE_SIZE_LABELS[traits.size || "medium"]}
+                    </span>
+                  )}
+                </div>
                 {speedEntries.length === 0 ? (
                   <span className="text-gray-400">尚未設定速度</span>
                 ) : (
@@ -656,9 +942,19 @@ export default function StatsTab() {
                     </div>
                   ))
                 )}
+                <div className="border-t border-white/10 pt-1 mt-0.5 flex flex-col gap-0.5 text-[11px] font-bold">
+                  <div className="flex justify-between text-gray-300">
+                    <span>跳遠 助跑/原地</span>
+                    <span className="font-mono text-white">{runningLongJump} / {standingLongJump} 呎</span>
+                  </div>
+                  <div className="flex justify-between text-gray-300">
+                    <span>助跑跳高</span>
+                    <span className="font-mono text-white">{runningHighJump} 呎</span>
+                  </div>
+                </div>
                 {isGmReadonlyMode && (
                   <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
-                    {isTraitRevealed("speed") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                    {isTraitRevealed("speed") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放"}
                   </div>
                 )}
               </div>
@@ -667,21 +963,31 @@ export default function StatsTab() {
             <div
               onClick={() => isGmReadonlyMode && handleToggleTraitReveal("speed")}
               className={cn(
-                "w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border truncate px-1 transition-all",
+                "relative w-full inline-flex items-center justify-center gap-1 py-1 rounded-full text-[11px] font-black border truncate px-1 transition-all",
                 isGmReadonlyMode ? "cursor-pointer hover:opacity-100" : "cursor-default",
                 isGmReadonlyMode
                   ? isTraitRevealed("speed")
                     ? "bg-sky-500/15 text-sky-400 border-sky-400/40"
                     : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
+                  : hasZeroSpeedCondition
+                  ? "bg-rose-500/20 text-rose-400 border-rose-400/60"
+                  : conditionImpacts.isProne
+                  ? "bg-amber-500/15 text-amber-400 border-amber-400/50"
                   : speedEntries.length > 0
-                  ? passiveTotals.speedBonus !== 0
+                  ? totalSpeedDelta !== 0
                     ? "bg-[#bb99ff]/15 text-[#bb99ff] border-[#bb99ff]/40"
                     : "bg-sky-500/15 text-sky-400 border-sky-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
             >
               <SpeedBootIcon className="size-3 shrink-0" />
-              <span className="truncate">{effectiveWalkSpeed > 0 ? `${effectiveWalkSpeed}呎` : "速度"}</span>
+              <span className="truncate">
+                {hasZeroSpeedCondition
+                  ? "定身 0呎"
+                  : effectiveWalkSpeed > 0
+                  ? `${effectiveWalkSpeed}呎`
+                  : "速度"}
+              </span>
             </div>
           </FloatingHoverCard>
 
@@ -701,7 +1007,7 @@ export default function StatsTab() {
                 )}
                 {isGmReadonlyMode && (
                   <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
-                    {isTraitRevealed("senses") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                    {isTraitRevealed("senses") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放"}
                   </div>
                 )}
               </div>
@@ -726,7 +1032,7 @@ export default function StatsTab() {
             </div>
           </FloatingHoverCard>
 
-          {/* Damage immunities, resistances and vulnerabilities */}
+          {/* Damage Defense */}
           <FloatingHoverCard
             className="w-full"
             cardWidth={240}
@@ -777,7 +1083,7 @@ export default function StatsTab() {
                 )}
                 {isGmReadonlyMode && (
                   <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
-                    {isTraitRevealed("defense") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                    {isTraitRevealed("defense") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放"}
                   </div>
                 )}
               </div>
@@ -802,7 +1108,7 @@ export default function StatsTab() {
             </div>
           </FloatingHoverCard>
 
-          {/* Condition immunities */}
+          {/* Condition Immunities */}
           <FloatingHoverCard
             className="w-full"
             cardWidth={220}
@@ -822,7 +1128,7 @@ export default function StatsTab() {
                 )}
                 {isGmReadonlyMode && (
                   <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
-                    {isTraitRevealed("conditionImmunities") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                    {isTraitRevealed("conditionImmunities") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放"}
                   </div>
                 )}
               </div>
@@ -847,10 +1153,10 @@ export default function StatsTab() {
             </div>
           </FloatingHoverCard>
 
-          {/* Languages and equipment proficiencies */}
+          {/* Languages & Proficiencies */}
           <FloatingHoverCard
             className="w-full"
-            cardWidth={240}
+            cardWidth={255}
             content={
               <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1">
@@ -867,17 +1173,37 @@ export default function StatsTab() {
                     </div>
                   )}
                 </div>
-                {proficienciesText && (
+                {weaponProfSummary.length > 0 && (
                   <div className="flex flex-col gap-0.5 border-t border-white/10 pt-1.5">
-                    <span className="text-[10px] font-black text-sky-300">裝備與工具熟練</span>
+                    <span className="text-[10px] font-black text-sky-300">武器熟練</span>
+                    <span className="text-[11px] text-gray-200">{weaponProfSummary.join("、")}</span>
+                  </div>
+                )}
+                {armorProfSummary.length > 0 && (
+                  <div className="flex flex-col gap-0.5 border-t border-white/10 pt-1.5">
+                    <span className="text-[10px] font-black text-indigo-300">護甲熟練</span>
+                    <span className="text-[11px] text-gray-200">{armorProfSummary.join("、")}</span>
+                  </div>
+                )}
+                {toolProfList.length > 0 && (
+                  <div className="flex flex-col gap-0.5 border-t border-white/10 pt-1.5">
+                    <span className="text-[10px] font-black text-amber-300">工具熟練</span>
+                    <span className="text-[11px] text-gray-200">
+                      {toolProfList.map(t => t.label).join("、")}
+                    </span>
+                  </div>
+                )}
+                {legacyProfText && (
+                  <div className="flex flex-col gap-0.5 border-t border-white/10 pt-1.5">
+                    <span className="text-[10px] font-black text-gray-400">其他熟練</span>
                     <p className="text-[11px] text-gray-200 leading-relaxed whitespace-pre-wrap">
-                      {proficienciesText}
+                      {legacyProfText}
                     </p>
                   </div>
                 )}
                 {isGmReadonlyMode && (
                   <div className="pt-1 border-t border-white/10 text-[10px] font-bold text-amber-300">
-                    {isTraitRevealed("languages") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放玩家閱覽"}
+                    {isTraitRevealed("languages") ? "已對玩家公開，點擊隱藏" : "未公開，點擊開放"}
                   </div>
                 )}
               </div>
@@ -892,13 +1218,13 @@ export default function StatsTab() {
                   ? isTraitRevealed("languages")
                     ? "bg-emerald-500/15 text-emerald-400 border-emerald-400/40"
                     : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-55"
-                  : languageList.length > 0 || proficienciesText
+                  : languageList.length > 0 || weaponProfSummary.length > 0 || armorProfSummary.length > 0 || legacyProfText
                   ? "bg-emerald-500/15 text-emerald-400 border-emerald-400/30"
                   : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-transparent opacity-60"
               )}
             >
               <LanguageBubbleIcon className="size-3 shrink-0" />
-              <span>{languageList.length > 0 ? languageList.length : "語言"}</span>
+              <span>{languageList.length > 0 ? languageList.length : "熟練"}</span>
             </div>
           </FloatingHoverCard>
         </div>
@@ -909,7 +1235,7 @@ export default function StatsTab() {
             <button
               type="button"
               onClick={openTraitsEditor}
-              aria-label="設定角色特質"
+              aria-label="設定角色能力與熟練"
               className="w-7 h-7 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-[#bb99ff] hover:text-slate-950 text-mirage-500 dark:text-mirage-300 flex items-center justify-center transition-colors outline-none shrink-0"
             >
               <SettingsSliderIcon />
@@ -918,10 +1244,62 @@ export default function StatsTab() {
         )}
       </div>
 
-      {/* Compact Skills Section with Ability Quick-Filters & Non-Clipped Hover Cards */}
+      {/* Quick Tool Proficiency Check Strip */}
+      {toolProfList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-1">
+          <span className="text-[11px] font-black text-mirage-400 mr-0.5">工具檢定</span>
+          {toolProfList.map(tool => {
+            const toolMod =
+              getAbilityModifier(effectiveAbilities[tool.ability]) +
+              pb -
+              passiveTotals.exhaustionD20Penalty;
+            const hasSkillSynergy = tool.linkedSkills.some(sk => (token.skills[sk] || 0) > 0);
+            const toolArmorDisadv = hasArmorUnproficient && (tool.ability === "str" || tool.ability === "dex");
+            const rollMode = resolveRollAdvantage(
+              hasSkillSynergy,
+              toolArmorDisadv || hasAbilityCheckCondDisadv
+            );
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => {
+                  playClickSound();
+                  rollDice("1d20", toolMod, `${tool.label}檢定`, token.item.id, rollMode, name);
+                }}
+                title={
+                  hasSkillSynergy
+                    ? `${tool.label}與相關技能同時熟練，具優勢`
+                    : `使用${ABILITY_NAMES[tool.ability]}與熟練加值檢定`
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-white dark:bg-mirage-900/70 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] transition-colors outline-none shadow-sm"
+              >
+                <DiceD20Icon className="size-3 text-amber-400" />
+                <span>{tool.label}</span>
+                <span className="font-mono text-[#bb99ff]">{formatModifier(toolMod)}</span>
+                {rollMode === "ADVANTAGE" && (
+                  <span className="text-[9.5px] text-emerald-400">優</span>
+                )}
+                {rollMode === "DISADVANTAGE" && (
+                  <span className="text-[9.5px] text-rose-400">劣</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Compact Skills Section */}
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between px-1">
-          <h3 className="text-sm font-black text-mirage-400">技能熟練度</h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-sm font-black text-mirage-400">技能熟練度</h3>
+            {halfPb > 0 && (
+              <span className="px-2 py-0.2 rounded-full bg-sky-500/15 text-sky-400 text-[10px] font-black">
+                萬事通 +{halfPb}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             {SKILL_ABILITY_FILTERS.map(f => {
               const active = skillAbilityFilter === f.id;
@@ -964,12 +1342,19 @@ export default function StatsTab() {
                 const profState = token.skills[skillKey] || 0;
                 const abKey = group.ability as keyof typeof effectiveAbilities;
                 const mod = getAbilityModifier(effectiveAbilities[abKey]);
-                const pb = getProficiencyBonus(token.level);
-                const profContrib = profState * pb;
+                const profContrib = profState > 0 ? profState * pb : halfPb;
                 const skillExtra = passiveTotals.all_skills + (passiveTotals.skills[skillKey] || 0);
                 const skillAdv =
                   passiveTotals.advantageTargets.all_skills ||
                   Boolean(passiveTotals.advantageTargets.skills[skillKey]);
+                const skillArmorDisadv =
+                  (skillKey === "stealth" && armorStatus.stealthDisadvantage) ||
+                  (hasArmorUnproficient && (abKey === "str" || abKey === "dex"));
+                const skillDisadv =
+                  passiveTotals.disadvantageTargets.all_skills ||
+                  Boolean(passiveTotals.disadvantageTargets.skills[skillKey]) ||
+                  skillArmorDisadv;
+                const skillRollMode = resolveRollAdvantage(skillAdv, skillDisadv);
                 const totalBonus = mod + profContrib + skillExtra;
                 const skillInfo = SKILLS_INFO[skillKey];
 
@@ -1000,13 +1385,14 @@ export default function StatsTab() {
                             ? "bg-sky-500 border-sky-500 text-white shadow-sm"
                             : profState === 2
                             ? "bg-amber-400 border-amber-400 text-amber-950 shadow-sm scale-110"
+                            : halfPb > 0
+                            ? "border-sky-400/70 bg-sky-500/20 text-sky-400"
                             : "border-mirage-300 dark:border-mirage-700 bg-transparent text-transparent"
                         )}
                       >
-                        {profState === 1 ? "●" : profState === 2 ? "★" : ""}
+                        {profState === 1 ? "●" : profState === 2 ? "★" : halfPb > 0 ? "◐" : ""}
                       </span>
 
-                      {/* Hover Skill Name: Portal Rule Description Card */}
                       <FloatingHoverCard
                         cardWidth={240}
                         className="min-w-0"
@@ -1017,6 +1403,11 @@ export default function StatsTab() {
                               <span className="text-[10px] text-gray-400">{group.label}檢定</span>
                             </div>
                             <p className="text-gray-200 text-xs leading-relaxed">{skillInfo.desc}</p>
+                            {skillKey === "stealth" && armorStatus.stealthDisadvantage && (
+                              <div className="text-[11px] font-bold text-rose-300 pt-0.5">
+                                目前穿戴的護甲造成隱匿檢定劣勢
+                              </div>
+                            )}
                           </div>
                         }
                       >
@@ -1024,7 +1415,7 @@ export default function StatsTab() {
                           onClick={e => {
                             e.stopPropagation();
                             playClickSound();
-                            rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillAdv ? "ADVANTAGE" : null, name);
+                            rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillRollMode, name);
                           }}
                           className="text-[13px] font-bold truncate outline-none transition-colors text-left hover:text-[#bb99ff]"
                         >
@@ -1033,7 +1424,6 @@ export default function StatsTab() {
                       </FloatingHoverCard>
                     </div>
 
-                    {/* Hover Skill Number: Portal Modifier Sources Breakdown */}
                     <FloatingHoverCard
                       cardWidth={210}
                       content={
@@ -1044,24 +1434,34 @@ export default function StatsTab() {
                           </div>
                           <div className="flex items-center justify-between text-[11px] font-bold">
                             <span className="text-gray-300">
-                              {group.label}調整值{overriddenAbilities[abKey] ? "（型態）" : ""}
+                              {group.label}調整值{overriddenAbilities[abKey] ? "・型態" : ""}
                             </span>
                             <span className="font-mono text-white">{formatModifier(mod)}</span>
                           </div>
-                          {profState > 0 && (
+                          {profState > 0 ? (
                             <div className="flex items-center justify-between text-[11px] font-bold">
                               <span className="text-sky-300">
                                 {profState === 2 ? "專精加倍" : "技能熟練"}
                               </span>
                               <span className="font-mono text-white">{formatModifier(profContrib)}</span>
                             </div>
-                          )}
+                          ) : halfPb > 0 ? (
+                            <div className="flex items-center justify-between text-[11px] font-bold">
+                              <span className="text-sky-300">萬事通半熟練</span>
+                              <span className="font-mono text-sky-300">{formatModifier(halfPb)}</span>
+                            </div>
+                          ) : null}
                           {extraSources.map((src, i) => (
                             <div key={i} className="flex items-center justify-between text-[11px] font-bold">
                               <span className="text-[#bb99ff] truncate pr-2">{src.label}</span>
                               <span className="font-mono text-emerald-300 shrink-0">{src.detail}</span>
                             </div>
                           ))}
+                          {skillArmorDisadv && (
+                            <div className="text-[11px] font-bold text-rose-300 pt-0.5">
+                              裝備影響：檢定具有劣勢
+                            </div>
+                          )}
                         </div>
                       }
                     >
@@ -1069,7 +1469,7 @@ export default function StatsTab() {
                         onClick={e => {
                           e.stopPropagation();
                           playClickSound();
-                          rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillAdv ? "ADVANTAGE" : null, name);
+                          rollDice("1d20", totalBonus, `${skillInfo.name}檢定`, token.item.id, skillRollMode, name);
                         }}
                         className={cn(
                           "text-[13px] font-bold font-mono shrink-0 transition-all outline-none hover:scale-125 hover:-translate-y-0.5 hover:text-[#bb99ff] flex items-center gap-1",
@@ -1077,14 +1477,19 @@ export default function StatsTab() {
                             ? "text-[#bb99ff]"
                             : profState === 2
                             ? "text-amber-600 dark:text-amber-400"
-                            : profState === 1
+                            : profState === 1 || halfPb > 0
                             ? "text-sky-500"
                             : "opacity-65"
                         )}
                       >
-                        {skillAdv && <span className="text-[10px] text-emerald-400 font-black">優</span>}
+                        {skillRollMode === "ADVANTAGE" && (
+                          <span className="text-[10px] text-emerald-400 font-black">優</span>
+                        )}
+                        {skillRollMode === "DISADVANTAGE" && (
+                          <span className="text-[10px] text-rose-400 font-black">劣</span>
+                        )}
                         <span>
-                          {profState === 0 && skillExtra === 0 && !overriddenAbilities[abKey]
+                          {profState === 0 && halfPb === 0 && skillExtra === 0 && !overriddenAbilities[abKey]
                             ? `(${formatModifier(totalBonus)})`
                             : formatModifier(totalBonus)}
                         </span>
@@ -1101,7 +1506,10 @@ export default function StatsTab() {
       {/* Import / Export JSON Controls */}
       {!isReadOnly && (
         <div className="mt-1 pt-1 flex gap-2">
-          <label className="flex-1 flex items-center justify-center gap-2 w-full bg-mirage-100/50 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 font-bold py-2.5 text-sm rounded-full cursor-pointer transition-colors shadow-sm hover:text-[#bb99ff]">
+          <label
+            onClick={() => playClickSound()}
+            className="flex-1 flex items-center justify-center gap-2 w-full bg-mirage-100/50 dark:bg-mirage-900/50 hover:bg-mirage-200 dark:hover:bg-mirage-800 text-mirage-600 dark:text-mirage-300 font-bold py-2.5 text-sm rounded-full cursor-pointer transition-colors shadow-sm hover:text-[#bb99ff]"
+          >
             <UploadIcon className="size-4" /> <span>匯入 JSON</span>
             <input type="file" accept=".json" className="hidden" onChange={handleImport} />
           </label>
@@ -1119,33 +1527,35 @@ export default function StatsTab() {
         </div>
       )}
 
-      {/* Character Traits Configuration Modal (Speed, Senses, Immunities, Resistances & Languages) */}
-      {traitsModalOpen && (
-        <div
-          onClick={() => setTraitsModalOpen(false)}
-          className="fixed inset-0 z-[200] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-full max-w-[420px] max-h-[85vh] flex flex-col rounded-3xl bg-white dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 border border-mirage-200 dark:border-mirage-800 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
-          >
-            <div className="shrink-0 px-5 py-3.5 bg-mirage-50 dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between">
-              <h3 className="text-sm font-black">角色能力設定</h3>
+      {/* Full-Page Character Traits & Proficiencies Editor */}
+      {traitsModalOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[200] flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 overflow-hidden animate-in fade-in duration-150">
+            <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SettingsSliderIcon className="size-4 text-[#bb99ff]" />
+                <h3 className="text-sm font-black">角色能力與熟練設定</h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setTraitsModalOpen(false)}
-                className="w-7 h-7 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
+                onClick={() => {
+                  playClickSound();
+                  setTraitsModalOpen(false);
+                }}
+                aria-label="關閉"
+                className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
               >
-                <Cross2Icon className="size-3.5" />
+                <Cross2Icon className="size-4" />
               </button>
             </div>
 
-            <div className="p-3 bg-mirage-50/50 dark:bg-mirage-900/40 shrink-0">
-              <div className="grid grid-cols-3 gap-1 bg-mirage-200/70 dark:bg-mirage-950 p-1 rounded-full">
+            <div className="px-4 pt-3 pb-2 bg-mirage-50 dark:bg-mirage-950 shrink-0">
+              <div className="grid grid-cols-4 gap-1 bg-mirage-200/70 dark:bg-mirage-900 p-1 rounded-full">
                 {[
-                  { id: "speed_sense", label: "速度與感官" },
-                  { id: "defense", label: "傷害抗性免疫" },
-                  { id: "cond_lang", label: "狀態與語言" }
+                  { id: "identity", label: "身分體型" },
+                  { id: "speed_sense", label: "速度感官" },
+                  { id: "defense", label: "傷害防禦" },
+                  { id: "prof_lang", label: "熟練語言" }
                 ].map(t => (
                   <button
                     key={t.id}
@@ -1155,7 +1565,7 @@ export default function StatsTab() {
                       setTraitsTab(t.id as any);
                     }}
                     className={cn(
-                      "py-1.5 text-[11px] font-bold rounded-full transition-all outline-none",
+                      "py-1.5 text-[11px] font-black rounded-full transition-all outline-none",
                       traitsTab === t.id
                         ? "bg-white dark:bg-mirage-800 text-[#bb99ff] shadow-sm"
                         : "text-mirage-500"
@@ -1167,11 +1577,162 @@ export default function StatsTab() {
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar p-4 flex flex-col gap-3">
+            <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] p-4 flex flex-col gap-3">
+              {traitsTab === "identity" && (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[11px] font-black text-[#bb99ff]">種族快速套用</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SPECIES_PRESETS.map(sp => {
+                        const active = traitsDraft.species === sp.name;
+                        return (
+                          <button
+                            key={sp.id}
+                            type="button"
+                            onClick={() => applySpeciesPreset(sp.id)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all outline-none",
+                              active
+                                ? "bg-[#bb99ff]/20 border-[#bb99ff] text-[#7c3aed] dark:text-[#d8b4fe]"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500 hover:text-mirage-900 dark:hover:text-white"
+                            )}
+                          >
+                            {sp.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-2">
+                      <span className="text-[10px] font-black text-mirage-400 shrink-0">種族</span>
+                      <input
+                        type="text"
+                        value={traitsDraft.species || ""}
+                        onChange={e => setTraitsDraft({ ...traitsDraft, species: e.target.value })}
+                        placeholder="種族名稱"
+                        className="flex-1 min-w-0 bg-transparent text-xs font-black outline-none"
+                      />
+                    </div>
+
+                    <Select
+                      value={traitsDraft.size || "medium"}
+                      onValueChange={(v: CreatureSize) => {
+                        playClickSound();
+                        setTraitsDraft({ ...traitsDraft, size: v });
+                      }}
+                    >
+                      <SelectTrigger className="h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3.5">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper" className="z-[9999] rounded-2xl">
+                        {Object.entries(CREATURE_SIZE_LABELS).map(([k, lbl]) => (
+                          <SelectItem key={k} value={k} className="text-xs rounded-xl">
+                            體型：{lbl}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-2">
+                      <span className="text-[10px] font-black text-mirage-400 shrink-0">職業</span>
+                      <input
+                        type="text"
+                        value={traitsDraft.className || ""}
+                        onChange={e => setTraitsDraft({ ...traitsDraft, className: e.target.value })}
+                        placeholder="戰士、法師"
+                        className="flex-1 min-w-0 bg-transparent text-xs font-black outline-none"
+                      />
+                    </div>
+
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-2">
+                      <span className="text-[10px] font-black text-mirage-400 shrink-0">副職</span>
+                      <input
+                        type="text"
+                        value={traitsDraft.subclassName || ""}
+                        onChange={e => setTraitsDraft({ ...traitsDraft, subclassName: e.target.value })}
+                        placeholder="戰鬥大師、塑能"
+                        className="flex-1 min-w-0 bg-transparent text-xs font-black outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Special Trait Toggles with Question Mark Tooltips */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 cursor-pointer">
+                      <span className="inline-flex items-center gap-1 text-xs font-black">
+                        <span>強力體格</span>
+                        <FloatingHoverCard
+                          cardWidth={220}
+                          content="部分種族如歌利亞或獸人的特性。勾選後計算背包負重、推拉與舉起上限時視為高一級體型，負重上限直接加倍。"
+                        >
+                          <QuestionMarkCircledIcon className="size-3.5 text-mirage-400 cursor-help" />
+                        </FloatingHoverCard>
+                      </span>
+                      <Checkbox
+                        checked={Boolean(traitsDraft.powerfulBuild)}
+                        onCheckedChange={chk => {
+                          playClickSound();
+                          setTraitsDraft({ ...traitsDraft, powerfulBuild: Boolean(chk) });
+                        }}
+                        className="rounded-full shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 cursor-pointer">
+                      <span className="inline-flex items-center gap-1 text-xs font-black">
+                        <span>萬事通半熟練</span>
+                        <FloatingHoverCard
+                          cardWidth={225}
+                          content="吟遊詩人 2 級職業特性。勾選後所有尚未熟練的技能與純屬性檢定，會自動加上熟練加值的一半並向下取整。"
+                        >
+                          <QuestionMarkCircledIcon className="size-3.5 text-mirage-400 cursor-help" />
+                        </FloatingHoverCard>
+                      </span>
+                      <Checkbox
+                        checked={Boolean(traitsDraft.jackOfAllTrades)}
+                        onCheckedChange={chk => {
+                          playClickSound();
+                          setTraitsDraft({ ...traitsDraft, jackOfAllTrades: Boolean(chk) });
+                        }}
+                        className="rounded-full shrink-0"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800 pb-4">
+                    <span className="text-[11px] font-black text-rose-400">狀態免疫</span>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {Object.entries(CONDITIONS_2024).map(([cid, label]) => {
+                        const active = (traitsDraft.conditionImmunities || []).includes(cid);
+                        return (
+                          <button
+                            key={cid}
+                            type="button"
+                            onClick={() => toggleTraitConditionImmunity(cid)}
+                            className={cn(
+                              "py-1 px-1 rounded-full text-[11px] font-bold border transition-all outline-none text-center",
+                              active
+                                ? "bg-rose-500/25 border-rose-400 text-rose-500 dark:text-rose-200"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
+                            )}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
               {traitsTab === "speed_sense" && (
                 <>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[11px] font-black text-sky-400">移動速度，單位為呎</span>
+                    <span className="text-[11px] font-black text-sky-400">移動速度</span>
                     <div className="grid grid-cols-2 gap-2">
                       {[
                         { key: "walkSpeed", label: "步行" },
@@ -1182,7 +1743,7 @@ export default function StatsTab() {
                       ].map(sp => (
                         <div
                           key={sp.key}
-                          className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5"
+                          className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5"
                         >
                           <span className="text-[11px] font-black text-mirage-400 shrink-0">{sp.label}</span>
                           <input
@@ -1205,7 +1766,7 @@ export default function StatsTab() {
                   </div>
 
                   <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
-                    <span className="text-[11px] font-black text-indigo-400">特殊感官，單位為呎</span>
+                    <span className="text-[11px] font-black text-indigo-400">特殊感官</span>
                     <div className="grid grid-cols-2 gap-2">
                       {[
                         { key: "darkvision", label: "黑暗視覺" },
@@ -1215,7 +1776,7 @@ export default function StatsTab() {
                       ].map(sn => (
                         <div
                           key={sn.key}
-                          className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5"
+                          className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5"
                         >
                           <span className="text-[11px] font-black text-mirage-400 shrink-0">{sn.label}</span>
                           <input
@@ -1242,7 +1803,7 @@ export default function StatsTab() {
               {traitsTab === "defense" && (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between text-[11px] font-bold text-mirage-400">
-                    <span>點選切換狀態</span>
+                    <span>點擊循環切換</span>
                     <div className="flex items-center gap-2 text-[10px]">
                       <span className="text-amber-400">抗性</span>
                       <span className="text-cyan-400">免疫</span>
@@ -1264,14 +1825,14 @@ export default function StatsTab() {
                             type="button"
                             onClick={() => cycleTraitDamageAffinity(k)}
                             className={cn(
-                              "py-1.5 px-2 rounded-full text-xs font-bold border transition-all outline-none flex items-center justify-center gap-1",
+                              "py-2 px-2 rounded-full text-xs font-bold border transition-all outline-none flex items-center justify-center gap-1",
                               isRes
-                                ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                                ? "bg-amber-500/20 border-amber-400 text-amber-500 dark:text-amber-300"
                                 : isImm
-                                ? "bg-cyan-500/20 border-cyan-400 text-cyan-300"
+                                ? "bg-cyan-500/20 border-cyan-400 text-cyan-600 dark:text-cyan-300"
                                 : isVul
-                                ? "bg-rose-500/20 border-rose-400 text-rose-300"
-                                : "bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
+                                ? "bg-rose-500/20 border-rose-400 text-rose-500 dark:text-rose-300"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
                             )}
                           >
                             {isRes && <ResistShieldIcon />}
@@ -1285,42 +1846,106 @@ export default function StatsTab() {
                 </div>
               )}
 
-              {traitsTab === "cond_lang" && (
+              {traitsTab === "prof_lang" && (
                 <>
                   <div className="flex flex-col gap-1.5">
-                    <span className="text-[11px] font-black text-rose-400">狀態免疫</span>
-                    <div className="grid grid-cols-5 gap-1">
-                      {Object.entries(CONDITIONS_2024).map(([cid, label]) => {
-                        const active = (traitsDraft.conditionImmunities || []).includes(cid);
+                    <span className="text-[11px] font-black text-sky-400">武器熟練</span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {WEAPON_PROF_OPTIONS.map(opt => {
+                        const active = (traitsDraft.weaponProficiencies || []).includes(opt.id);
                         return (
                           <button
-                            key={cid}
+                            key={opt.id}
                             type="button"
-                            onClick={() => toggleTraitConditionImmunity(cid)}
+                            onClick={() => toggleDraftArray("weaponProficiencies", opt.id)}
                             className={cn(
-                              "py-1 px-1 rounded-full text-[11px] font-bold border transition-all outline-none text-center",
+                              "py-1.5 px-1.5 rounded-full text-[11px] font-bold border transition-all outline-none text-center",
                               active
-                                ? "bg-rose-500/25 border-rose-400 text-rose-200"
-                                : "bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
+                                ? "bg-sky-500/20 border-sky-400 text-sky-600 dark:text-sky-300"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
                             )}
                           >
-                            {label}
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-2">
+                      <span className="text-[10px] font-black text-mirage-400 shrink-0">特定武器</span>
+                      <input
+                        type="text"
+                        value={traitsDraft.customWeaponProficiencies || ""}
+                        onChange={e =>
+                          setTraitsDraft({
+                            ...traitsDraft,
+                            customWeaponProficiencies: e.target.value,
+                            proficienciesConfigured: true
+                          })
+                        }
+                        placeholder="長劍、手弩、火槍"
+                        className="flex-1 min-w-0 bg-transparent text-xs font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
+                    <span className="text-[11px] font-black text-indigo-400">護甲與盾牌熟練</span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {ARMOR_PROF_OPTIONS.map(opt => {
+                        const active = (traitsDraft.armorProficiencies || []).includes(opt.id);
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => toggleDraftArray("armorProficiencies", opt.id)}
+                            className={cn(
+                              "py-1.5 px-1.5 rounded-full text-[11px] font-bold border transition-all outline-none text-center",
+                              active
+                                ? "bg-indigo-500/20 border-indigo-400 text-indigo-600 dark:text-indigo-300"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-500"
+                            )}
+                          >
+                            {opt.label}
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2 pt-2 border-t border-mirage-200 dark:border-mirage-800">
-                    <span className="text-[11px] font-black text-emerald-400">語言設定</span>
-                    <div className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9">
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
+                    <span className="text-[11px] font-black text-amber-400">工具熟練</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TOOL_PROF_OPTIONS.map(tool => {
+                        const active = (traitsDraft.toolProficiencies || []).includes(tool.id);
+                        return (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            onClick={() => toggleDraftArray("toolProficiencies", tool.id)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all outline-none",
+                              active
+                                ? "bg-amber-500/20 border-amber-400 text-amber-600 dark:text-amber-300"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-400"
+                            )}
+                          >
+                            {tool.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
+                    <span className="text-[11px] font-black text-emerald-400">語言</span>
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8">
                       <input
                         type="text"
                         value={traitsDraft.languages || ""}
                         onChange={e =>
                           setTraitsDraft({ ...traitsDraft, languages: e.target.value })
                         }
-                        placeholder="輸入語言，以頓號分隔，如通用語、龍語"
+                        placeholder="以頓號分隔"
                         className="flex-1 min-w-0 bg-transparent text-xs font-bold outline-none"
                       />
                     </div>
@@ -1333,10 +1958,10 @@ export default function StatsTab() {
                             type="button"
                             onClick={() => toggleQuickLanguage(lang)}
                             className={cn(
-                              "px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all outline-none",
+                              "px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-all outline-none",
                               active
-                                ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-                                : "bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-400"
+                                ? "bg-emerald-500/20 border-emerald-400 text-emerald-600 dark:text-emerald-300"
+                                : "bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-mirage-400"
                             )}
                           >
                             {lang}
@@ -1346,16 +1971,16 @@ export default function StatsTab() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-1.5 pt-2 border-t border-mirage-200 dark:border-mirage-800">
-                    <span className="text-[11px] font-black text-sky-400">裝備與工具熟練</span>
-                    <div className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9">
+                  <div className="flex flex-col gap-1 pt-2 border-t border-mirage-200 dark:border-mirage-800 pb-4">
+                    <span className="text-[11px] font-black text-mirage-400">其他熟練備註</span>
+                    <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8">
                       <input
                         type="text"
                         value={traitsDraft.proficiencies || ""}
                         onChange={e =>
                           setTraitsDraft({ ...traitsDraft, proficiencies: e.target.value })
                         }
-                        placeholder="如輕甲、中甲、盾牌、簡易與軍用武器、盜賊工具"
+                        placeholder="載具或其他特殊裝備"
                         className="flex-1 min-w-0 bg-transparent text-xs font-bold outline-none"
                       />
                     </div>
@@ -1364,11 +1989,14 @@ export default function StatsTab() {
               )}
             </div>
 
-            <div className="shrink-0 px-5 py-3 bg-mirage-50 dark:bg-mirage-900 border-t border-mirage-200 dark:border-mirage-800 flex justify-end gap-2">
+            <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-t border-mirage-200 dark:border-mirage-800 flex justify-end gap-2">
               <Button
                 variant="ghost"
                 className="rounded-full text-xs font-bold h-8 px-4 text-mirage-500"
-                onClick={() => setTraitsModalOpen(false)}
+                onClick={() => {
+                  playClickSound();
+                  setTraitsModalOpen(false);
+                }}
               >
                 取消
               </Button>
@@ -1377,12 +2005,12 @@ export default function StatsTab() {
                 className="rounded-full text-xs font-black h-8 px-6 border-none"
                 onClick={handleSaveTraits}
               >
-                儲存設定
+                <CheckIcon className="size-3.5 mr-1" /> 儲存
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

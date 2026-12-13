@@ -5,6 +5,9 @@ import { useTokenState, useTokenDispatch } from "../TokenContext";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { createPortal } from "react-dom";
+import { PaperRichTextRenderer, RichTextRenderer } from "../RichTextSystem";
+import { openRichTextEditorModal, RichTextEditTrigger } from "../RichTextEditorModal";
 import {
   PlusIcon,
   ChevronDownIcon,
@@ -16,7 +19,8 @@ import {
   TrashIcon,
   Cross2Icon,
   Link2Icon,
-  CheckIcon
+  CheckIcon,
+  QuestionMarkCircledIcon
 } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from "@dnd-kit/core";
@@ -26,7 +30,6 @@ import {
   playClickSound,
   playLevelUpSound,
   playHealingSound,
-  playRippingSound,
   openSpellbookModal,
   openJournalModal,
   saveCompactMetadataArray,
@@ -35,7 +38,6 @@ import {
   SPELL_VISUAL_THEMES,
   getJournalPaperTheme,
   stripNoteFormatting,
-  NoteContentRenderer,
   HeaderNumericInput,
   JOURNAL_TAGS,
   TRACKER_ICONS,
@@ -47,9 +49,16 @@ import {
   RestMoonIcon,
   DiceD20Icon,
   SparkIdeaIcon,
-  WandSparkIcon,
   SearchMagnifyIcon,
-  ChecklistIcon
+  ChecklistIcon,
+  UnifiedRestMode,
+  UNIFIED_REST_MODE_OPTIONS,
+  getUnifiedRestMode,
+  buildRestFieldsForMode,
+  computeRestoredCharge,
+  getRestShortBadge,
+  getRestFullLabel,
+  FloatingHoverCard
 } from "../SheetComponents";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
@@ -61,7 +70,7 @@ import { XP_THRESHOLDS, ABILITY_NAMES } from "@/constants/dndSettings";
 import { rollDice } from "../diceLink";
 import { getAbilityModifier, getProficiencyBonus } from "@/dndCalculations";
 import { getMergedArray } from "@/metadataHelpers/metadataHelpers";
-import { CustomAction, CustomSpell, PactMagicConfig, RoleplayAnchors } from "@/metadataHelpers/TokenType";
+import { CustomAction, CustomSpell, RoleplayAnchors } from "@/metadataHelpers/TokenType";
 
 export interface Tracker {
   id: string;
@@ -75,8 +84,12 @@ export interface Tracker {
   color?: string;
   icon?: string;
   linkedItemId?: string;
+  linkedActionId?: string;
   restType?: "short" | "long" | "none";
-  shortRestRecovery?: "full" | "half" | "one" | "none";
+  shortRestRecovery?: "full" | "half" | "one" | "custom" | "none";
+  shortRestRecoveryAmount?: number;
+  longRestRecovery?: "full" | "custom" | "dice" | "none";
+  longRestRecoveryAmount?: string;
   lowThreshold?: number;
   description?: string;
 }
@@ -92,13 +105,13 @@ export interface JournalCard {
 }
 
 const TRACKER_TEMPLATES: Array<Omit<Tracker, "id" | "current">> = [
-  { name: "自訂資源", max: 3, maxMode: "fixed", trackerType: "dots", color: "default", icon: "gem", restType: "short", shortRestRecovery: "full", step: 1, description: "" },
-  { name: "卓越骰", max: 4, maxMode: "fixed", trackerType: "dice", dieFace: "d8", color: "red", icon: "sword", restType: "short", shortRestRecovery: "full", step: 1, description: "消耗一枚卓越骰執行戰技，短休或長休後全數恢復。" },
-  { name: "吟遊詩人激勵", max: 3, maxMode: "cha", trackerType: "dice", dieFace: "d8", color: "cha", icon: "star", restType: "long", shortRestRecovery: "none", step: 1, description: "次數等同魅力調整值，消耗並擲激勵骰支援同伴。" },
-  { name: "專注點", max: 3, maxMode: "fixed", trackerType: "dots", color: "cyan", icon: "droplet", restType: "short", shortRestRecovery: "full", step: 1, description: "武僧專注點，短休或長休後全數恢復。" },
-  { name: "術法點", max: 3, maxMode: "fixed", trackerType: "dots", color: "default", icon: "gem", restType: "long", shortRestRecovery: "none", step: 1, description: "術士超魔與法術位轉換資源，長休後恢復。" },
-  { name: "狂暴", max: 2, maxMode: "fixed", trackerType: "dots", color: "rose", icon: "flame", restType: "long", shortRestRecovery: "one", step: 1, description: "2024 規則短休可恢復 1 次，長休全數恢復。" },
-  { name: "彈藥", max: 20, maxMode: "fixed", trackerType: "number", color: "emerald", icon: "bow", restType: "none", shortRestRecovery: "none", step: 1, description: "箭矢或弩矢數量追蹤。" }
+  { name: "自訂資源", max: 3, maxMode: "fixed", trackerType: "dots", color: "default", icon: "gem", restType: "short", shortRestRecovery: "full", longRestRecovery: "full", step: 1, description: "" },
+  { name: "卓越骰", max: 4, maxMode: "fixed", trackerType: "dice", dieFace: "d8", color: "red", icon: "sword", restType: "short", shortRestRecovery: "full", longRestRecovery: "full", step: 1, description: "消耗一枚卓越骰執行戰技，短休或長休後全數恢復。" },
+  { name: "吟遊詩人激勵", max: 3, maxMode: "cha", trackerType: "dice", dieFace: "d8", color: "cha", icon: "star", restType: "long", shortRestRecovery: "none", longRestRecovery: "full", step: 1, description: "次數等同魅力調整值，消耗並擲激勵骰支援同伴。" },
+  { name: "專注點", max: 3, maxMode: "fixed", trackerType: "dots", color: "cyan", icon: "droplet", restType: "short", shortRestRecovery: "full", longRestRecovery: "full", step: 1, description: "武僧專注點，短休或長休後全數恢復。" },
+  { name: "術法點", max: 3, maxMode: "fixed", trackerType: "dots", color: "default", icon: "gem", restType: "long", shortRestRecovery: "none", longRestRecovery: "full", step: 1, description: "術士超魔與法術位轉換資源，長休後恢復。" },
+  { name: "狂暴", max: 2, maxMode: "fixed", trackerType: "dots", color: "rose", icon: "flame", restType: "long", shortRestRecovery: "custom", shortRestRecoveryAmount: 1, longRestRecovery: "full", step: 1, description: "短休可恢復 1 次，長休全數恢復。" },
+  { name: "彈藥", max: 20, maxMode: "fixed", trackerType: "number", color: "emerald", icon: "bow", restType: "none", shortRestRecovery: "none", longRestRecovery: "none", step: 1, description: "箭矢或弩矢數量追蹤，與長短休無關。" }
 ];
 
 const INSPIRATION_CATEGORY_LABELS: Record<string, string> = {
@@ -216,14 +229,23 @@ function resolveTrackerMax(t: Tracker, profBonus: number, abilities: any): numbe
   }
   return Math.max(0, Number(t.max) || 0);
 }
-
-// Clickable visual card for custom trackers without hover popups
+function resolveActionCharge(act: CustomAction, profBonus: number) {
+  const max = act.restMaxMode === "pb" ? profBonus : Math.max(1, Number(act.restMax) || 1);
+  const current =
+    act.restCurrent !== undefined
+      ? Math.min(max, Math.max(0, Number(act.restCurrent)))
+      : act.isRestUsed
+      ? 0
+      : max;
+  return { current, max };
+}
 const VisualTrackerCard = React.memo(function VisualTrackerCard({
   t,
   profBonus,
   abilities,
   isReadOnly,
   inventory,
+  actions,
   onValueChange,
   onInspect,
   onEdit,
@@ -241,16 +263,23 @@ const VisualTrackerCard = React.memo(function VisualTrackerCard({
   const visualTheme = getSpellVisualTheme(t.color || "default");
   const currentIcon = TRACKER_ICONS[t.icon] || TRACKER_ICONS.gem;
   const linkedItem = t.linkedItemId ? inventory?.find((i: any) => i.id === t.linkedItemId) : null;
-  const maxVal = resolveTrackerMax(t, profBonus, abilities);
+  const linkedAction = t.linkedActionId ? actions?.find((a: any) => a.id === t.linkedActionId) : null;
+  const actionCharge = linkedAction ? resolveActionCharge(linkedAction, profBonus) : null;
+  const maxVal = actionCharge ? actionCharge.max : resolveTrackerMax(t, profBonus, abilities);
   const currentVal = linkedItem
     ? Number(linkedItem.quantity) || 0
+    : actionCharge
+    ? actionCharge.current
     : Math.min(maxVal > 0 ? maxVal : 999, Math.max(0, Number(t.current) || 0));
-  const displayName = linkedItem ? linkedItem.name : t.name;
+  const displayName = linkedItem ? linkedItem.name : linkedAction ? (t.name?.trim() || linkedAction.name) : t.name;
   const stepSize = Math.max(1, Number(t.step) || 1);
   const threshold = t.lowThreshold !== undefined ? Number(t.lowThreshold) : 0.25;
   const ratio = maxVal > 0 ? currentVal / maxVal : 1;
   const isLow = maxVal > 0 && (currentVal === 0 || ratio <= threshold);
   const isDepleted = maxVal > 0 && currentVal <= 0;
+  const restSource = linkedAction || t;
+  const restMode = getUnifiedRestMode(restSource);
+  const restBadge = getRestShortBadge(restSource, true);
 
   return (
     <div
@@ -284,20 +313,22 @@ const VisualTrackerCard = React.memo(function VisualTrackerCard({
             {currentIcon}
           </span>
           <span className="text-[13px] font-black truncate">{displayName || "未命名"}</span>
-          {linkedItem && <Link2Icon className="size-3 text-mirage-400 shrink-0" />}
+          {(linkedItem || linkedAction) && <Link2Icon className="size-3 text-mirage-400 shrink-0" />}
         </div>
 
         <div className="flex items-center gap-1 shrink-0 group-hover/item:opacity-0 transition-opacity">
-          {t.restType && t.restType !== "none" && (
+          {restMode !== "manual" && (
             <span
               className={cn(
                 "text-[10px] px-2 py-0.2 rounded-full font-black",
-                t.restType === "short"
+                restMode === "short_full"
                   ? "bg-emerald-500/15 text-emerald-400"
+                  : restMode === "short_partial_long_full"
+                  ? "bg-teal-500/15 text-teal-300"
                   : "bg-sky-500/15 text-sky-400"
               )}
             >
-              {t.restType === "short" ? "短" : "長"}
+              {restBadge}
             </span>
           )}
         </div>
@@ -314,7 +345,7 @@ const VisualTrackerCard = React.memo(function VisualTrackerCard({
                 onEdit(t);
               }}
               aria-label="編輯資源"
-              className="p-1 text-mirage-400 hover:text-[#bb99ff] outline-none"
+              className="p-1 rounded-full text-mirage-400 hover:text-[#bb99ff] outline-none"
             >
               <Pencil1Icon className="size-3" />
             </button>
@@ -328,7 +359,7 @@ const VisualTrackerCard = React.memo(function VisualTrackerCard({
                 }
               }}
               aria-label="刪除資源"
-              className={cn("p-1 outline-none", confirmDelete ? "text-rose-500" : "text-mirage-400 hover:text-rose-500")}
+              className={cn("p-1 rounded-full outline-none", confirmDelete ? "text-rose-500" : "text-mirage-400 hover:text-rose-500")}
             >
               {confirmDelete ? <Cross2Icon className="size-3" /> : <TrashIcon className="size-3" />}
             </button>
@@ -493,13 +524,10 @@ export default function InfoTab() {
   const { updateTokenData, updateTokenArrayItem, deleteTokenArrayItem } = useTokenDispatch() as any;
 
   const [subTab, setSubTab] = useState<"resources" | "notes" | "survival">("resources");
-  const [resourceFilter, setResourceFilter] = useState<"all" | "custom" | "synced">("all");
   const [exhaustionDrawerOpen, setExhaustionDrawerOpen] = useState(false);
 
-  // Resource detail modal state
   const [inspectingTrackerId, setInspectingTrackerId] = useState<string | null>(null);
 
-  // Notes grid/list state and paper reader modal
   const [noteTagFilter, setNoteTagFilter] = useState<string>("all");
   const [noteSortOrder, setNoteSortOrder] = useState<"newest" | "oldest">("newest");
   const [noteSearchOpen, setNoteSearchOpen] = useState(false);
@@ -507,7 +535,6 @@ export default function InfoTab() {
   const [readingNoteId, setReadingNoteId] = useState<string | null>(null);
   const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState<string | null>(null);
 
-  // Survival & Roleplay state
   const [activeModal, setActiveModal] = useState<"none" | "tracker">("none");
   const [editingItem, setEditingItem] = useState<any>(null);
   const [inspirationCategory, setInspirationCategory] = useState<string>("camp");
@@ -575,15 +602,7 @@ export default function InfoTab() {
   const currentHitDice = rawMetadata.currentHitDice !== undefined ? Number(rawMetadata.currentHitDice) : currentLevel;
   const hitDiceType = (rawMetadata.hitDiceType as string) || "d8";
   const exhaustion = Math.max(0, Math.min(6, Number(rawMetadata.exhaustion) || 0));
-  const pactMagic: PactMagicConfig | undefined = rawMetadata.pactMagic;
   const rpAnchors: RoleplayAnchors = rawMetadata.roleplayAnchors || {};
-
-  const syncedActionResources = (token.actions || []).filter(a => a.hasRestTracker);
-  const syncedSpellFreeCasts = (token.spells || []).filter(s => (Number(s.freeCastMax) || 0) > 0);
-  const syncedCount =
-    syncedActionResources.length +
-    syncedSpellFreeCasts.length +
-    (pactMagic?.enabled ? 1 : 0);
 
   const showToast = (msg: string) => {
     setRestNotice(msg);
@@ -597,46 +616,22 @@ export default function InfoTab() {
     if (linkedItem) {
       const clamped = Math.max(0, nextVal);
       updateTokenArrayItem("inventory", linkedItem.id, { ...linkedItem, quantity: clamped });
-    } else {
-      const maxVal = resolveTrackerMax(t, profBonus, token.abilities);
-      const clamped = maxVal > 0 ? Math.max(0, Math.min(maxVal, nextVal)) : Math.max(0, nextVal);
-      updateTokenArrayItem("trackers", t.id, { ...t, current: clamped });
+      return;
     }
-  };
-
-  const handleStepActionCharge = (act: CustomAction, delta: number) => {
-    if (isReadOnly) return;
-    playClickSound();
-    const maxUses = act.restMaxMode === "pb" ? profBonus : Math.max(1, Number(act.restMax) || 1);
-    const curUses =
-      act.restCurrent !== undefined
-        ? Math.min(maxUses, Math.max(0, Number(act.restCurrent)))
-        : act.isRestUsed
-        ? 0
-        : maxUses;
-    const nextVal = Math.max(0, Math.min(maxUses, curUses + delta));
-    updateTokenArrayItem("actions", act.id, {
-      ...act,
-      restCurrent: nextVal,
-      isRestUsed: nextVal === 0
-    });
-  };
-
-  const handleStepSpellFreeCast = (sp: CustomSpell, delta: number) => {
-    if (isReadOnly) return;
-    playClickSound();
-    const maxUses = Number(sp.freeCastMax) || 0;
-    const curUses = sp.freeCastCurrent !== undefined ? Number(sp.freeCastCurrent) : maxUses;
-    const nextVal = Math.max(0, Math.min(maxUses, curUses + delta));
-    updateTokenArrayItem("spells", sp.id, { ...sp, freeCastCurrent: nextVal });
-  };
-
-  const handleStepPactMagic = (delta: number) => {
-    if (isReadOnly || !pactMagic?.enabled) return;
-    const nextVal = Math.max(0, Math.min(pactMagic.max || 0, (pactMagic.current || 0) + delta));
-    if (nextVal < pactMagic.current) playRippingSound();
-    else playClickSound();
-    updateTokenData("pactMagic", { ...pactMagic, current: nextVal });
+    const linkedAction = t.linkedActionId ? (token.actions || []).find(a => a.id === t.linkedActionId) : null;
+    if (linkedAction) {
+      const { max } = resolveActionCharge(linkedAction, profBonus);
+      const clamped = Math.max(0, Math.min(max, nextVal));
+      updateTokenArrayItem("actions", linkedAction.id, {
+        ...linkedAction,
+        restCurrent: clamped,
+        isRestUsed: clamped <= 0
+      });
+      return;
+    }
+    const maxVal = resolveTrackerMax(t, profBonus, token.abilities);
+    const clamped = maxVal > 0 ? Math.max(0, Math.min(maxVal, nextVal)) : Math.max(0, nextVal);
+    updateTokenArrayItem("trackers", t.id, { ...t, current: clamped });
   };
 
   const handleToggleChecklistLine = (card: JournalCard, lineIdx: number) => {
@@ -653,7 +648,6 @@ export default function InfoTab() {
     updateTokenArrayItem("journalCards", card.id, { ...card, content: lines.join("\n") });
   };
 
-  // Unified rest handler using compact sharded storage
   const triggerRestAction = async (restKind: "short" | "long") => {
     if (confirmRest !== restKind) {
       playClickSound();
@@ -706,14 +700,17 @@ export default function InfoTab() {
         const fullActions = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey).map(act => {
           const updated = { ...act };
           if (updated.hasRestTracker) {
-            const shouldReset =
-              restKind === "long" || (restKind === "short" && (updated.restType || "short") === "short");
-            if (shouldReset) {
-              const maxUses =
-                updated.restMaxMode === "pb" ? pb : Math.max(1, Number(updated.restMax) || 1);
-              updated.isRestUsed = false;
-              updated.restCurrent = maxUses;
-            }
+            const maxUses =
+              updated.restMaxMode === "pb" ? pb : Math.max(1, Number(updated.restMax) || 1);
+            const curUses =
+              updated.restCurrent !== undefined
+                ? Math.min(maxUses, Math.max(0, Number(updated.restCurrent)))
+                : updated.isRestUsed
+                ? 0
+                : maxUses;
+            const nextUses = computeRestoredCharge(updated, curUses, maxUses, restKind);
+            updated.restCurrent = nextUses;
+            updated.isRestUsed = nextUses <= 0;
           }
           if (restKind === "long" && updated.isFormActive) {
             updated.isFormActive = false;
@@ -724,22 +721,11 @@ export default function InfoTab() {
         saveCompactMetadataArray(item.metadata, actionsKey, fullActions);
 
         const fullTrackers = readShardedMetadataArray<Tracker>(item.metadata, trackersKey).map(tr => {
-          if (tr.linkedItemId) return tr;
+          if (tr.linkedItemId || tr.linkedActionId) return tr;
           const maxVal = resolveTrackerMax(tr, pb, token.abilities);
-          if (restKind === "long" && (tr.restType === "short" || tr.restType === "long")) {
-            return { ...tr, current: maxVal };
-          }
-          if (restKind === "short") {
-            const mode = tr.shortRestRecovery || (tr.restType === "short" ? "full" : "none");
-            if (mode === "full") return { ...tr, current: maxVal };
-            if (mode === "half") {
-              return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + Math.max(1, Math.floor(maxVal / 2))) };
-            }
-            if (mode === "one") {
-              return { ...tr, current: Math.min(maxVal, (Number(tr.current) || 0) + 1) };
-            }
-          }
-          return tr;
+          const curVal = Number(tr.current) || 0;
+          const nextVal = computeRestoredCharge(tr, curVal, maxVal, restKind);
+          return nextVal !== curVal ? { ...tr, current: nextVal } : tr;
         });
         saveCompactMetadataArray(item.metadata, trackersKey, fullTrackers);
 
@@ -777,13 +763,12 @@ export default function InfoTab() {
         });
         saveCompactMetadataArray(item.metadata, spellsKey, fullSpells);
       });
-    } catch (err) {
-      console.error("Rest update failed:", err);
+    } catch {
       showToast("休息資料更新發生異常，請稍後重試");
       return;
     }
 
-    showToast(restKind === "long" ? "長休完成，資源已恢復" : "短休完成，短休資源已恢復");
+    showToast(restKind === "long" ? "長休完成，資源已依規則恢復" : "短休完成，短休資源已恢復");
 
     const effectiveSpellStat =
       token.spellcastingAbility && token.spellcastingAbility !== "none"
@@ -795,9 +780,7 @@ export default function InfoTab() {
       setShowPostRestSpellbook(true);
       window.setTimeout(() => setShowPostRestSpellbook(false), 10000);
       window.setTimeout(() => {
-        openSpellbookModal(token.item.id).catch((err) => {
-          console.warn("Auto open spellbook failed:", err);
-        });
+        openSpellbookModal(token.item.id).catch(() => {});
       }, 180);
     }
   };
@@ -849,6 +832,7 @@ export default function InfoTab() {
   };
 
   const saveTracker = async (data: any) => {
+    playClickSound();
     const id = data.id || Date.now().toString();
     const maxVal = resolveTrackerMax(data, profBonus, token.abilities);
     const finalData: Tracker = {
@@ -972,7 +956,7 @@ export default function InfoTab() {
 
         <div className="grid grid-cols-3 gap-0.5 bg-white dark:bg-mirage-900 p-1 rounded-full border border-mirage-200 dark:border-mirage-800 shadow-sm">
           {[
-            { id: "resources", label: "資源", count: trackers.length + syncedCount },
+            { id: "resources", label: "資源", count: trackers.length },
             { id: "notes", label: "筆記", count: journalCards.length },
             { id: "survival", label: "生存", count: 0 }
           ].map(tab => {
@@ -1018,6 +1002,7 @@ export default function InfoTab() {
           <button
             type="button"
             onClick={() => {
+              playClickSound();
               setShowPostRestSpellbook(false);
               openSpellbookModal(token.item.id).catch(() => {});
             }}
@@ -1028,34 +1013,13 @@ export default function InfoTab() {
         )}
       </div>
 
-      {/* SUB-TAB 1: RESOURCES HUB */}
+      {/* SUB-TAB 1: RESOURCES */}
       {subTab === "resources" && (
         <div className="flex flex-col gap-3 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              {[
-                { id: "all", label: "全部" },
-                { id: "custom", label: "自訂" },
-                { id: "synced", label: "連動" }
-              ].map(f => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    setResourceFilter(f.id as any);
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 rounded-full text-[11px] font-black border transition-all outline-none",
-                    resourceFilter === f.id
-                      ? "bg-[#bb99ff]/20 text-[#bb99ff] border-[#bb99ff]/50"
-                      : "bg-white dark:bg-mirage-900 text-mirage-400 border-mirage-200 dark:border-mirage-800"
-                  )}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-xs font-black text-mirage-500 dark:text-mirage-400">
+              自訂資源與消耗品
+            </span>
 
             {!isReadOnly && (
               <button
@@ -1068,12 +1032,12 @@ export default function InfoTab() {
                 className="h-7 px-3 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black flex items-center gap-1 shadow-sm hover:opacity-90 outline-none"
               >
                 <PlusIcon className="size-3.5" />
-                <span>新增</span>
+                <span>新增資源</span>
               </button>
             )}
           </div>
 
-          {(resourceFilter === "all" || resourceFilter === "custom") && trackers.length > 0 && (
+          {trackers.length > 0 ? (
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEndTracker}>
               <SortableContext
                 items={trackers.map(t => t.id)}
@@ -1088,6 +1052,7 @@ export default function InfoTab() {
                       abilities={token.abilities}
                       isReadOnly={isReadOnly}
                       inventory={token.inventory}
+                      actions={token.actions}
                       onValueChange={handleTrackerValueChange}
                       onInspect={(id: string) => setInspectingTrackerId(id)}
                       onEdit={(item: any) => {
@@ -1100,159 +1065,17 @@ export default function InfoTab() {
                 </div>
               </SortableContext>
             </DndContext>
-          )}
-
-          {(resourceFilter === "all" || resourceFilter === "synced") && syncedCount > 0 && (
-            <div className={cn(globalViewMode === "grid" ? "grid grid-cols-2 gap-2.5" : "flex flex-col gap-2.5")}>
-              {pactMagic?.enabled && (
-                <div className="relative flex flex-col justify-between gap-2 p-3 rounded-2xl border bg-gradient-to-br from-purple-500/15 via-fuchsia-500/5 to-transparent border-purple-400/35 overflow-hidden shadow-sm">
-                  <div className="absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b from-fuchsia-500 to-purple-500" />
-                  <div className="flex items-center justify-between pl-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="w-6 h-6 rounded-full bg-gradient-to-br from-fuchsia-500 to-purple-500 text-white flex items-center justify-center shrink-0">
-                        <WandSparkIcon className="size-3" />
-                      </span>
-                      <span className="text-[13px] font-black truncate">契約 {pactMagic.level} 環</span>
-                    </div>
-                    <span className="text-[10px] px-2 py-0.2 rounded-full bg-emerald-500/15 text-emerald-400 font-black">短</span>
-                  </div>
-                  <div className="flex items-center justify-between bg-black/5 dark:bg-black/25 rounded-full h-7 px-1.5 ml-1">
-                    <button
-                      disabled={isReadOnly || pactMagic.current <= 0}
-                      onClick={() => handleStepPactMagic(-1)}
-                      className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                    >
-                      -
-                    </button>
-                    <span className="font-mono text-xs font-black text-purple-300">
-                      {pactMagic.current}/{pactMagic.max}
-                    </span>
-                    <button
-                      disabled={isReadOnly || pactMagic.current >= pactMagic.max}
-                      onClick={() => handleStepPactMagic(1)}
-                      className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {syncedActionResources.map(act => {
-                const maxUses = act.restMaxMode === "pb" ? profBonus : Math.max(1, Number(act.restMax) || 1);
-                const curUses =
-                  act.restCurrent !== undefined
-                    ? Math.min(maxUses, Math.max(0, Number(act.restCurrent)))
-                    : act.isRestUsed
-                    ? 0
-                    : maxUses;
-                const isDepleted = curUses <= 0;
-                const isLong = act.restType === "long";
-
-                return (
-                  <div
-                    key={`card-act-${act.id}`}
-                    className={cn(
-                      "relative flex flex-col justify-between gap-2 p-3 rounded-2xl border overflow-hidden shadow-sm transition-all",
-                      isDepleted
-                        ? "bg-mirage-100/50 dark:bg-mirage-950/75 border-mirage-200/50 dark:border-mirage-800/50"
-                        : isLong
-                        ? "bg-gradient-to-br from-blue-500/10 via-cyan-400/5 to-transparent border-sky-400/30"
-                        : "bg-gradient-to-br from-emerald-500/10 via-teal-400/5 to-transparent border-emerald-400/30"
-                    )}
-                  >
-                    <div className={cn("absolute left-0 top-0 bottom-0 w-1", isDepleted ? "bg-mirage-500/30" : isLong ? "bg-sky-400" : "bg-emerald-400")} />
-                    <div className="flex items-center justify-between gap-1 pl-1">
-                      <span className={cn("text-[13px] font-black truncate", isDepleted && "opacity-45")}>
-                        {act.name}
-                      </span>
-                      <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-black/10 dark:bg-white/10 text-mirage-400 font-bold shrink-0">
-                        動作・{isLong ? "長" : "短"}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between bg-black/5 dark:bg-black/25 rounded-full h-7 px-1.5 ml-1">
-                      <button
-                        disabled={isReadOnly || curUses <= 0}
-                        onClick={() => handleStepActionCharge(act, -1)}
-                        className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                      >
-                        -
-                      </button>
-                      <span className={cn("font-mono text-xs font-black", isDepleted ? "text-mirage-400" : isLong ? "text-sky-300" : "text-emerald-300")}>
-                        {curUses}/{maxUses}
-                      </span>
-                      <button
-                        disabled={isReadOnly || curUses >= maxUses}
-                        onClick={() => handleStepActionCharge(act, 1)}
-                        className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {syncedSpellFreeCasts.map(sp => {
-                const maxUses = Number(sp.freeCastMax) || 0;
-                const curUses = sp.freeCastCurrent !== undefined ? Number(sp.freeCastCurrent) : maxUses;
-                const isDepleted = curUses <= 0;
-                return (
-                  <div
-                    key={`card-sp-${sp.id}`}
-                    className={cn(
-                      "relative flex flex-col justify-between gap-2 p-3 rounded-2xl border overflow-hidden shadow-sm",
-                      isDepleted
-                        ? "bg-mirage-100/50 dark:bg-mirage-950/75 border-mirage-200/50 dark:border-mirage-800/50"
-                        : "bg-gradient-to-br from-amber-400/15 via-yellow-300/5 to-transparent border-amber-400/35"
-                    )}
-                  >
-                    <div className={cn("absolute left-0 top-0 bottom-0 w-1", isDepleted ? "bg-mirage-500/30" : "bg-amber-400")} />
-                    <div className="flex items-center justify-between gap-1 pl-1">
-                      <span className={cn("text-[13px] font-black truncate", isDepleted && "opacity-45")}>
-                        {sp.name}
-                      </span>
-                      <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 font-bold shrink-0">
-                        法術
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between bg-black/5 dark:bg-black/25 rounded-full h-7 px-1.5 ml-1">
-                      <button
-                        disabled={isReadOnly || curUses <= 0}
-                        onClick={() => handleStepSpellFreeCast(sp, -1)}
-                        className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                      >
-                        -
-                      </button>
-                      <span className={cn("font-mono text-xs font-black", isDepleted ? "text-mirage-400" : "text-amber-300")}>
-                        {curUses}/{maxUses}
-                      </span>
-                      <button
-                        disabled={isReadOnly || curUses >= maxUses}
-                        onClick={() => handleStepSpellFreeCast(sp, 1)}
-                        className="w-5 h-5 rounded-full bg-white dark:bg-mirage-800 text-xs font-black flex items-center justify-center disabled:opacity-30 outline-none"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {trackers.length === 0 && syncedCount === 0 && (
+          ) : (
             <div className="py-10 text-center text-xs font-bold text-mirage-400 bg-white/40 dark:bg-mirage-900/30 rounded-2xl border border-dashed border-mirage-200 dark:border-mirage-800">
-              尚無資源，點擊右上方新增
+              尚無自訂資源，點擊右上方新增資源
             </div>
           )}
         </div>
       )}
 
-      {/* SUB-TAB 2: PAPER NOTES GRID / LIST (CLICK TO OPEN PAPER READER) */}
+      {/* SUB-TAB 2: PAPER NOTES */}
       {subTab === "notes" && (
         <div className="flex flex-col gap-2.5 animate-in fade-in duration-150">
-          {/* Compact category selector, time sort toggle, search toggle, and journal button */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <Select
@@ -1283,7 +1106,7 @@ export default function InfoTab() {
                   playClickSound();
                   setNoteSortOrder(prev => (prev === "newest" ? "oldest" : "newest"));
                 }}
-                aria-label={noteSortOrder === "newest" ? "目前依最新排序，點擊改為最舊" : "目前依最舊排序，點擊改為最新"}
+                aria-label="切換排序"
                 className="h-7 px-2.5 rounded-full bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] text-[11px] font-bold text-mirage-500 dark:text-mirage-300 flex items-center gap-1 transition-colors outline-none shrink-0"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -1348,14 +1171,20 @@ export default function InfoTab() {
                 className="flex-1 min-w-0 bg-transparent text-xs font-bold outline-none"
               />
               {noteSearchQuery && (
-                <button type="button" onClick={() => setNoteSearchQuery("")} className="text-mirage-400 hover:text-white outline-none">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setNoteSearchQuery("");
+                  }}
+                  className="text-mirage-400 hover:text-white outline-none"
+                >
                   <Cross2Icon className="size-3" />
                 </button>
               )}
             </div>
           )}
 
-          {/* Grid or List Paper Note Cards */}
           {filteredNotes.length === 0 ? (
             !isReadOnly ? (
               <button
@@ -1430,7 +1259,7 @@ export default function InfoTab() {
                               updateTokenArrayItem("journalCards", card.id, { ...card, pinned: !card.pinned });
                             }}
                             aria-label="釘選"
-                            className={cn("p-1 outline-none", card.pinned ? "text-amber-400" : "hover:text-amber-400")}
+                            className={cn("p-1 rounded-full outline-none", card.pinned ? "text-amber-400" : "hover:text-amber-400")}
                           >
                             <PinTackIcon className={cn("size-3", card.pinned && "fill-current")} />
                           </button>
@@ -1438,7 +1267,7 @@ export default function InfoTab() {
                             type="button"
                             onClick={() => openJournalModal(token.item.id, card.id)}
                             aria-label="編輯筆記"
-                            className="p-1 hover:text-[#bb99ff] outline-none"
+                            className="p-1 rounded-full hover:text-[#bb99ff] outline-none"
                           >
                             <Pencil1Icon className="size-3" />
                           </button>
@@ -1455,7 +1284,7 @@ export default function InfoTab() {
                               }
                             }}
                             aria-label="刪除筆記"
-                            className={cn("p-1 outline-none", isConfirmingDel ? "text-rose-400" : "hover:text-rose-400")}
+                            className={cn("p-1 rounded-full outline-none", isConfirmingDel ? "text-rose-400" : "hover:text-rose-400")}
                           >
                             {isConfirmingDel ? <Cross2Icon className="size-3" /> : <TrashIcon className="size-3" />}
                           </button>
@@ -1465,8 +1294,8 @@ export default function InfoTab() {
 
                     <div className="pl-1 flex flex-col gap-1">
                       <p className="text-[15px] opacity-80 leading-relaxed line-clamp-2 break-words">
-  {previewText || "點擊檢視內容"}
-</p>
+                        {previewText || "點擊檢視內容"}
+                      </p>
                       {allTasks.length > 0 && (
                         <div className="flex items-center gap-1 text-[10px] font-black font-mono opacity-85" style={{ color: paper.accent }}>
                           <ChecklistIcon className="size-3" />
@@ -1484,7 +1313,7 @@ export default function InfoTab() {
         </div>
       )}
 
-      {/* SUB-TAB 3: SURVIVAL, XP & ROLEPLAY ASSISTANT */}
+      {/* SUB-TAB 3: SURVIVAL, XP & ROLEPLAY */}
       {subTab === "survival" && (
         <div className="flex flex-col gap-3 animate-in fade-in duration-150">
           <div className="grid grid-cols-2 gap-2.5">
@@ -1614,7 +1443,6 @@ export default function InfoTab() {
             </div>
           </div>
 
-          {/* Progression Card: Milestone or XP */}
           {campaignSettings.levelingMode === "milestone" ? (
             <div className="flex items-center justify-between gap-2 bg-white dark:bg-mirage-900/60 border border-mirage-200/80 dark:border-mirage-800 p-3 rounded-2xl shadow-sm">
               <div className="flex flex-col gap-0.5">
@@ -1736,9 +1564,9 @@ export default function InfoTab() {
             {editingAnchors ? (
               <div className="flex flex-col gap-1.5">
                 {[
-                  { key: "traits", label: "性格", ph: "如冷靜、重義氣、嘴硬心軟" },
-                  { key: "quirk", label: "習慣", ph: "如緊張時轉戒指、愛喝熱茶" },
-                  { key: "goal", label: "執念", ph: "如查清師父失蹤真相" }
+                  { key: "traits", label: "性格", ph: "冷靜、重義氣、嘴硬心軟" },
+                  { key: "quirk", label: "習慣", ph: "緊張時轉戒指、愛喝熱茶" },
+                  { key: "goal", label: "執念", ph: "查清師父失蹤真相" }
                 ].map(row => (
                   <div key={row.key} className="flex items-center bg-mirage-50 dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-2">
                     <span className="text-[10px] font-black text-rose-400 shrink-0">{row.label}</span>
@@ -1837,6 +1665,7 @@ export default function InfoTab() {
                   <button
                     type="button"
                     onClick={() => {
+                      playClickSound();
                       setCurrentInspiration("");
                       setCurrentMood("");
                     }}
@@ -1851,310 +1680,326 @@ export default function InfoTab() {
         </div>
       )}
 
-      {/* Paper Reader Modal (Click any Note Card to open) */}
+      {/* Full-page Paper Reader View with Room Glossary Support */}
       {readingNote && (() => {
         const paper = getJournalPaperTheme(readingNote.color);
         const tagInfo = JOURNAL_TAGS.find(t => t.id === readingNote.tag);
-        return (
+        return createPortal(
           <div
-            onClick={() => setReadingNoteId(null)}
-            className="fixed inset-0 z-[160] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+            style={{ backgroundColor: paper.bg, color: paper.text }}
+            className="fixed inset-0 z-[180] flex flex-col overflow-hidden animate-in fade-in duration-150"
           >
             <div
-              onClick={e => e.stopPropagation()}
-              style={{
-                backgroundColor: paper.bg,
-                color: paper.text,
-                borderColor: paper.border
-              }}
-              className="w-full max-w-[420px] max-h-[82vh] flex flex-col rounded-3xl border-2 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+              style={{ borderColor: paper.border }}
+              className="shrink-0 px-5 py-3.5 border-b flex items-center justify-between gap-2"
             >
-              <div
-                style={{ borderColor: paper.border }}
-                className="shrink-0 px-5 py-3.5 border-b flex items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {readingNote.pinned && (
-                    <span style={{ color: paper.accent }} className="inline-flex shrink-0">
-                      <PinTackIcon className="size-3.5 fill-current" />
-                    </span>
-                  )}
-                  <h3 className="text-[21px] font-black truncate">{readingNote.title || "無標題"}</h3>
-                  {tagInfo && (
-                    <span
-                      style={{ backgroundColor: `${paper.accent}24`, color: paper.accent }}
-                      className="text-[10px] font-black px-2 py-0.5 rounded-full shrink-0"
-                    >
-                      {tagInfo.label}
-                    </span>
-                  )}
-                </div>
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {readingNote.pinned && (
+                  <span style={{ color: paper.accent }} className="inline-flex shrink-0">
+                    <PinTackIcon className="size-3.5 fill-current" />
+                  </span>
+                )}
+                <h3 className="text-[21px] font-black truncate">{readingNote.title || "無標題"}</h3>
+                {tagInfo && (
+                  <span
+                    style={{ backgroundColor: `${paper.accent}24`, color: paper.accent }}
+                    className="text-[10px] font-black px-2 py-0.5 rounded-full shrink-0"
+                  >
+                    {tagInfo.label}
+                  </span>
+                )}
+              </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {!isReadOnly && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetId = readingNote.id;
-                        setReadingNoteId(null);
-                        openJournalModal(token.item.id, targetId);
-                      }}
-                      aria-label="編輯筆記"
-                      style={{ backgroundColor: `${paper.accent}22`, color: paper.accent }}
-                      className="w-7 h-7 rounded-full flex items-center justify-center hover:brightness-110 outline-none"
-                    >
-                      <Pencil1Icon className="size-3.5" />
-                    </button>
-                  )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!isReadOnly && (
                   <button
                     type="button"
-                    onClick={() => setReadingNoteId(null)}
-                    aria-label="關閉"
-                    className="w-7 h-7 rounded-full bg-black/15 hover:bg-black/30 flex items-center justify-center outline-none"
+                    onClick={() => {
+                      const targetId = readingNote.id;
+                      setReadingNoteId(null);
+                      openJournalModal(token.item.id, targetId);
+                    }}
+                    aria-label="編輯筆記"
+                    style={{ backgroundColor: `${paper.accent}22`, color: paper.accent }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center hover:brightness-110 outline-none"
                   >
-                    <Cross2Icon className="size-3.5" />
+                    <Pencil1Icon className="size-3.5" />
                   </button>
-                </div>
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar p-5">
-                <NoteContentRenderer
-                  content={readingNote.content}
-                  theme={paper}
-                  isReadOnly={isReadOnly}
-                  onToggleChecklist={idx => handleToggleChecklistLine(readingNote, idx)}
-                />
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setReadingNoteId(null);
+                  }}
+                  aria-label="關閉"
+                  className="w-8 h-8 rounded-full bg-black/15 hover:bg-black/30 flex items-center justify-center outline-none"
+                >
+                  <Cross2Icon className="size-4" />
+                </button>
               </div>
             </div>
-          </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] p-5">
+              <PaperRichTextRenderer
+                content={readingNote.content}
+                theme={paper}
+                isReadOnly={isReadOnly}
+                onToggleChecklist={idx => handleToggleChecklistLine(readingNote, idx)}
+              />
+            </div>
+          </div>,
+          document.body
         );
       })()}
 
-      {/* Resource Detail Modal (Click any Resource Card to open) */}
+      {/* Full-Page Resource Detail View */}
       {inspectingTracker && (() => {
         const theme = getSpellVisualTheme(inspectingTracker.color || "default");
         const icon = TRACKER_ICONS[inspectingTracker.icon || "gem"] || TRACKER_ICONS.gem;
         const linkedItem = inspectingTracker.linkedItemId
           ? (token.inventory || []).find(i => i.id === inspectingTracker.linkedItemId)
           : null;
-        const maxVal = resolveTrackerMax(inspectingTracker, profBonus, token.abilities);
+        const linkedAction = inspectingTracker.linkedActionId
+          ? (token.actions || []).find(a => a.id === inspectingTracker.linkedActionId)
+          : null;
+        const actCharge = linkedAction ? resolveActionCharge(linkedAction, profBonus) : null;
+        const maxVal = actCharge ? actCharge.max : resolveTrackerMax(inspectingTracker, profBonus, token.abilities);
         const curVal = linkedItem
           ? Number(linkedItem.quantity) || 0
+          : actCharge
+          ? actCharge.current
           : Math.min(maxVal > 0 ? maxVal : 999, Math.max(0, Number(inspectingTracker.current) || 0));
         const stepSize = Math.max(1, Number(inspectingTracker.step) || 1);
-        const restLabel =
-          inspectingTracker.restType === "short"
-            ? "短休與長休恢復"
-            : inspectingTracker.restType === "long"
-            ? inspectingTracker.shortRestRecovery === "one"
-              ? "短休回 1・長休全滿"
-              : inspectingTracker.shortRestRecovery === "half"
-              ? "短休回半・長休全滿"
-              : "長休恢復"
-            : "手動管理";
+        const restLabel = linkedItem
+          ? "與背包物品數量雙向同步"
+          : linkedAction
+          ? `與動作「${linkedAction.name}」雙向同步・${getRestFullLabel(linkedAction)}`
+          : getRestFullLabel(inspectingTracker);
+        const resolvedDescription =
+          (inspectingTracker.description || "").trim() ||
+          (linkedAction?.description || "").trim() ||
+          (linkedItem?.description || "").trim();
 
-        return (
-          <div
-            onClick={() => setInspectingTrackerId(null)}
-            className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-          >
-            <div
-              onClick={e => e.stopPropagation()}
-              className="w-full max-w-[360px] rounded-3xl bg-[#2d3143] text-gray-100 border border-white/15 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
-            >
-              <div className="p-4 flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <span className={cn("w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0 shadow-sm", theme.orb)}>
-                      {icon}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-base font-black text-white truncate">
-                        {linkedItem ? linkedItem.name : inspectingTracker.name}
-                      </h3>
-                      <span className="text-[11px] font-bold text-gray-400">{restLabel}</span>
-                    </div>
-                  </div>
+        return createPortal(
+          <div className="fixed inset-0 z-[180] flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 animate-in fade-in duration-150">
+            <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className={cn("w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0 shadow-sm", theme.orb)}>
+                  {icon}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-black truncate">
+                    {linkedItem ? linkedItem.name : inspectingTracker.name}
+                  </h3>
+                  <span className="text-[11px] font-bold text-mirage-500 dark:text-mirage-400">
+                    {restLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!isReadOnly && (
                   <button
                     type="button"
-                    onClick={() => setInspectingTrackerId(null)}
-                    className="p-1 text-gray-400 hover:text-white outline-none"
+                    onClick={() => {
+                      playClickSound();
+                      const target = inspectingTracker;
+                      setInspectingTrackerId(null);
+                      setEditingItem(target);
+                      setActiveModal("tracker");
+                    }}
+                    aria-label="編輯資源"
+                    className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-[#bb99ff] hover:text-slate-950 flex items-center justify-center transition-colors outline-none"
                   >
-                    <Cross2Icon className="size-4" />
+                    <Pencil1Icon className="size-3.5" />
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClickSound();
+                    setInspectingTrackerId(null);
+                  }}
+                  aria-label="關閉"
+                  className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
+                >
+                  <Cross2Icon className="size-4" />
+                </button>
+              </div>
+            </div>
 
-                {/* Centered interactive control matching the selected visual mode */}
-                <div className={cn("flex flex-col items-center justify-center gap-2.5 bg-[#222639] rounded-2xl p-3.5 border", theme.lightBorder)}>
-                  {inspectingTracker.trackerType === "dots" && maxVal > 0 && maxVal <= 10 ? (
-                    <>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        {Array.from({ length: maxVal }).map((_, i) => {
-                          const filled = i < curVal;
-                          return (
-                            <button
-                              key={i}
-                              type="button"
-                              disabled={isReadOnly}
-                              onClick={() => handleTrackerValueChange(inspectingTracker, i + 1 === curVal ? i : i + 1)}
-                              className={cn(
-                                "w-5 h-5 rounded-full border-2 transition-all outline-none",
-                                !isReadOnly && "cursor-pointer hover:scale-125",
-                                filled
-                                  ? cn(theme.orb, "border-transparent shadow-sm")
-                                  : "border-white/25 bg-transparent opacity-60"
-                              )}
-                            />
-                          );
-                        })}
-                      </div>
-                      <span className="font-mono text-xs font-black text-gray-300">
-                        {curVal} / {maxVal}
-                      </span>
-                    </>
-                  ) : inspectingTracker.trackerType === "bar" ? (
-                    <div className="w-full flex flex-col gap-2">
-                      <div className="w-full h-2.5 rounded-full bg-black/40 overflow-hidden">
-                        <div
-                          className={cn("h-full transition-all duration-300", theme.orb)}
-                          style={{ width: `${maxVal > 0 ? Math.min(100, (curVal / maxVal) * 100) : 0}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-center gap-4">
-                        <button
-                          type="button"
-                          disabled={isReadOnly || curVal <= 0}
-                          onClick={() => handleTrackerValueChange(inspectingTracker, curVal - stepSize)}
-                          className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-xs disabled:opacity-30 outline-none"
-                        >
-                          -{stepSize}
-                        </button>
-                        <span className="font-mono text-base font-black text-white">
-                          {curVal}
-                          {maxVal > 0 ? <span className="text-xs text-gray-400"> / {maxVal}</span> : ""}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isReadOnly || (!linkedItem && maxVal > 0 && curVal >= maxVal)}
-                          onClick={() => handleTrackerValueChange(inspectingTracker, curVal + stepSize)}
-                          className="h-7 px-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-xs disabled:opacity-30 outline-none"
-                        >
-                          +{stepSize}
-                        </button>
-                      </div>
+            <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] p-4 flex flex-col gap-4">
+              <div className={cn("flex flex-col items-center justify-center gap-2.5 bg-white dark:bg-mirage-900 rounded-2xl p-4 border shadow-sm", theme.lightBorder)}>
+                {inspectingTracker.trackerType === "dots" && maxVal > 0 && maxVal <= 10 ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {Array.from({ length: maxVal }).map((_, i) => {
+                        const filled = i < curVal;
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => handleTrackerValueChange(inspectingTracker, i + 1 === curVal ? i : i + 1)}
+                            className={cn(
+                              "w-5 h-5 rounded-full border-2 transition-all outline-none",
+                              !isReadOnly && "cursor-pointer hover:scale-125",
+                              filled
+                                ? cn(theme.orb, "border-transparent shadow-sm")
+                                : "border-mirage-300 dark:border-white/25 bg-transparent opacity-60"
+                            )}
+                          />
+                        );
+                      })}
                     </div>
-                  ) : inspectingTracker.trackerType === "dice" ? (
-                    <div className="flex items-center justify-center gap-3 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isReadOnly || curVal <= 0}
-                          onClick={() => handleTrackerValueChange(inspectingTracker, curVal - stepSize)}
-                          className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
-                        >
-                          -
-                        </button>
-                        <span className="font-mono text-lg font-black text-white px-2">
-                          {curVal}
-                          {maxVal > 0 ? <span className="text-xs text-gray-400"> / {maxVal}</span> : ""}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isReadOnly || (!linkedItem && maxVal > 0 && curVal >= maxVal)}
-                          onClick={() => handleTrackerValueChange(inspectingTracker, curVal + stepSize)}
-                          className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
-                        >
-                          +
-                        </button>
-                      </div>
-
-                      {!isReadOnly && (
-                        <button
-                          type="button"
-                          disabled={curVal <= 0}
-                          onClick={() => {
-                            handleTrackerValueChange(inspectingTracker, curVal - 1);
-                            rollDice(
-                              `1${inspectingTracker.dieFace || "d8"}`,
-                              0,
-                              linkedItem ? linkedItem.name : inspectingTracker.name
-                            );
-                          }}
-                          className={cn("h-8 px-3.5 rounded-full text-xs font-black text-white flex items-center gap-1.5 shadow-sm disabled:opacity-30 outline-none", theme.orb)}
-                        >
-                          <DiceD20Icon className="size-3.5" />
-                          <span>擲 {inspectingTracker.dieFace || "d8"}</span>
-                        </button>
-                      )}
+                    <span className="font-mono text-xs font-black text-mirage-500 dark:text-gray-300">
+                      {curVal} / {maxVal}
+                    </span>
+                  </>
+                ) : inspectingTracker.trackerType === "bar" ? (
+                  <div className="w-full flex flex-col gap-2">
+                    <div className="w-full h-2.5 rounded-full bg-black/15 dark:bg-black/40 overflow-hidden">
+                      <div
+                        className={cn("h-full transition-all duration-300", theme.orb)}
+                        style={{ width: `${maxVal > 0 ? Math.min(100, (curVal / maxVal) * 100) : 0}%` }}
+                      />
                     </div>
-                  ) : (
                     <div className="flex items-center justify-center gap-4">
                       <button
                         type="button"
                         disabled={isReadOnly || curVal <= 0}
                         onClick={() => handleTrackerValueChange(inspectingTracker, curVal - stepSize)}
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
+                        className="h-7 px-3 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-xs disabled:opacity-30 outline-none"
                       >
-                        -
+                        -{stepSize}
                       </button>
-                      <span className="font-mono text-lg font-black text-white px-2">
+                      <span className="font-mono text-base font-black">
                         {curVal}
-                        {maxVal > 0 ? <span className="text-xs text-gray-400"> / {maxVal}</span> : ""}
+                        {maxVal > 0 ? <span className="text-xs text-mirage-400"> / {maxVal}</span> : ""}
                       </span>
                       <button
                         type="button"
                         disabled={isReadOnly || (!linkedItem && maxVal > 0 && curVal >= maxVal)}
                         onClick={() => handleTrackerValueChange(inspectingTracker, curVal + stepSize)}
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
+                        className="h-7 px-3 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-xs disabled:opacity-30 outline-none"
+                      >
+                        +{stepSize}
+                      </button>
+                    </div>
+                  </div>
+                ) : inspectingTracker.trackerType === "dice" ? (
+                  <div className="flex items-center justify-center gap-3 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isReadOnly || curVal <= 0}
+                        onClick={() => handleTrackerValueChange(inspectingTracker, curVal - stepSize)}
+                        className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
+                      >
+                        -
+                      </button>
+                      <span className="font-mono text-lg font-black px-2">
+                        {curVal}
+                        {maxVal > 0 ? <span className="text-xs text-mirage-400"> / {maxVal}</span> : ""}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isReadOnly || (!linkedItem && maxVal > 0 && curVal >= maxVal)}
+                        onClick={() => handleTrackerValueChange(inspectingTracker, curVal + stepSize)}
+                        className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
                       >
                         +
                       </button>
                     </div>
-                  )}
-                </div>
+
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        disabled={curVal <= 0}
+                        onClick={() => {
+                          handleTrackerValueChange(inspectingTracker, curVal - 1);
+                          rollDice(
+                            `1${inspectingTracker.dieFace || "d8"}`,
+                            0,
+                            linkedItem ? linkedItem.name : inspectingTracker.name
+                          );
+                        }}
+                        className={cn("h-8 px-3.5 rounded-full text-xs font-black text-white flex items-center gap-1.5 shadow-sm disabled:opacity-30 outline-none", theme.orb)}
+                      >
+                        <DiceD20Icon className="size-3.5" />
+                        <span>擲 {inspectingTracker.dieFace || "d8"}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center gap-4">
+                    <button
+                      type="button"
+                      disabled={isReadOnly || curVal <= 0}
+                      onClick={() => handleTrackerValueChange(inspectingTracker, curVal - stepSize)}
+                      className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
+                    >
+                      -
+                    </button>
+                    <span className="font-mono text-lg font-black px-2">
+                      {curVal}
+                      {maxVal > 0 ? <span className="text-xs text-mirage-400"> / {maxVal}</span> : ""}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || (!linkedItem && maxVal > 0 && curVal >= maxVal)}
+                      onClick={() => handleTrackerValueChange(inspectingTracker, curVal + stepSize)}
+                      className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-white/10 hover:bg-mirage-200 dark:hover:bg-white/20 font-black text-sm flex items-center justify-center disabled:opacity-30 outline-none"
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 bg-white dark:bg-mirage-900 rounded-2xl p-4 border border-mirage-200/80 dark:border-mirage-800 shadow-sm">
+                <span className="text-[11px] font-black text-mirage-400">補充說明</span>
+                <RichTextRenderer
+                  content={resolvedDescription}
+                  emptyText="尚未填寫補充說明。"
+                />
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
 
-      {/* Upgraded Resource Workshop Modal */}
-      {activeModal === "tracker" && (
-        <div
-          onClick={() => setActiveModal("none")}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-mirage-950/70 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-full max-w-[420px] max-h-[90vh] overflow-y-auto editor-scrollbar shadow-2xl rounded-3xl animate-in zoom-in-95"
-          >
-            <ResourceWorkshopForm
-              initialData={editingItem}
-              profBonus={profBonus}
-              abilities={token.abilities}
-              onSave={saveTracker}
-              onCancel={() => {
-                playClickSound();
-                setActiveModal("none");
-              }}
-              inventory={token.inventory || []}
-            />
-          </div>
-        </div>
-      )}
+      {/* Full-Page Resource Editor */}
+      {activeModal === "tracker" &&
+        createPortal(
+          <ResourceWorkshopForm
+            initialData={editingItem}
+            profBonus={profBonus}
+            abilities={token.abilities}
+            onSave={saveTracker}
+            onCancel={() => {
+              playClickSound();
+              setActiveModal("none");
+            }}
+            inventory={token.inventory || []}
+            actions={token.actions || []}
+          />,
+          document.body
+        )}
     </div>
   );
 }
 
-// Upgraded Customizable Resource Workshop Form
-function ResourceWorkshopForm({ initialData, profBonus, abilities, onSave, onCancel, inventory }: any) {
+// Full-page Resource Editor without duplicate step fields and using wide independent RichText modal
+function ResourceWorkshopForm({ initialData, profBonus, abilities, onSave, onCancel, inventory, actions }: any) {
   const [form, setForm] = useState<any>(() => ({
     ...TRACKER_TEMPLATES[0],
     ...(initialData || {}),
     maxMode: initialData?.maxMode || "fixed",
     dieFace: initialData?.dieFace || "d8",
     step: initialData?.step || 1,
-    shortRestRecovery: initialData?.shortRestRecovery || (initialData?.restType === "short" ? "full" : "none"),
     color: SPELL_VISUAL_THEMES.some(t => t.id === initialData?.color) ? initialData.color : "default"
   }));
 
@@ -2166,199 +2011,349 @@ function ResourceWorkshopForm({ initialData, profBonus, abilities, onSave, onCan
       return acc;
     }, {}) || {};
 
-  const computedMax = resolveTrackerMax(form, profBonus, abilities);
+  const chargeableActions: CustomAction[] = (actions || []).filter(
+    (a: CustomAction) => a.hasRestTracker && !a.id.startsWith("basic-")
+  );
+  const linkedActionObj = form.linkedActionId
+    ? chargeableActions.find(a => a.id === form.linkedActionId) || null
+    : null;
+  const linkSelectValue = form.linkedActionId
+    ? `act:${form.linkedActionId}`
+    : form.linkedItemId
+    ? `inv:${form.linkedItemId}`
+    : "none";
+
+  const computedMax = linkedActionObj
+    ? resolveActionCharge(linkedActionObj, profBonus).max
+    : resolveTrackerMax(form, profBonus, abilities);
+  const activeRestMode = getUnifiedRestMode(linkedActionObj || form);
+  const hasPartialRecovery =
+    activeRestMode === "short_partial_long_full" || activeRestMode === "long_partial";
+  const isDicePool = form.trackerType === "dice";
 
   return (
-    <div className="bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 p-4 rounded-3xl flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-black">{initialData ? "編輯資源" : "建立資源"}</h3>
-        <button type="button" onClick={onCancel} className="text-mirage-400 hover:text-white outline-none">
+    <div className="fixed inset-0 z-[200] flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 overflow-hidden animate-in fade-in duration-150">
+      {/* Fixed Header */}
+      <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={cn(
+              "w-7 h-7 rounded-full flex items-center justify-center text-white shrink-0 shadow-sm",
+              getSpellVisualTheme(form.color).orb
+            )}
+          >
+            {TRACKER_ICONS[form.icon] || TRACKER_ICONS.gem}
+          </span>
+          <h3 className="text-sm font-black truncate">{initialData ? "編輯資源" : "建立資源"}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="關閉"
+          className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
+        >
           <Cross2Icon className="size-4" />
         </button>
       </div>
 
-      {!initialData && (
-        <Select
-          onValueChange={val => {
-            const tmpl = TRACKER_TEMPLATES.find(t => t.name === val);
-            if (tmpl) setForm({ ...tmpl, id: undefined });
-          }}
-        >
-          <SelectTrigger className="w-full h-8 bg-mirage-50 dark:bg-mirage-900 rounded-full font-bold text-xs border-mirage-200 dark:border-mirage-800 px-3.5">
-            <SelectValue placeholder="快速套用職業資源模板..." />
-          </SelectTrigger>
-          <SelectContent className="rounded-2xl z-[9999]">
-            {TRACKER_TEMPLATES.map(t => (
-              <SelectItem key={t.name} value={t.name} className="rounded-xl font-bold text-xs">
-                {t.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
-
-      <div className="flex w-full items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-9 px-2 gap-1.5">
-        {inventory && inventory.length > 0 && (
+      {/* Scrollable Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] p-4 flex flex-col gap-3">
+        {!initialData && (
           <Select
-            value={form.linkedItemId || "none"}
-            onValueChange={v => {
-              if (v === "none") {
-                setForm({ ...form, linkedItemId: null });
-                return;
-              }
-              const item = inventory.find((i: any) => i.id === v);
-              if (item) {
-                playClickSound();
-                setForm({
-                  ...form,
-                  linkedItemId: v,
-                  name: item.name,
-                  trackerType: "number",
-                  description: item.description || form.description
-                });
-              }
-            }}
-          >
-            <SelectTrigger className="w-7 h-7 p-0 border-none bg-mirage-200/70 dark:bg-mirage-800 rounded-full flex items-center justify-center shrink-0">
-              <Link2Icon className="size-3.5 text-[#bb99ff]" />
-            </SelectTrigger>
-            <SelectContent position="popper" sideOffset={4} className="z-[9999] max-h-[200px] overflow-y-auto rounded-2xl">
-              <SelectItem value="none" className="rounded-xl text-xs font-bold text-mirage-400">
-                不綁定背包
-              </SelectItem>
-              {INVENTORY_CATEGORIES.map(cat => {
-                if (!groupedInventory[cat.id] || groupedInventory[cat.id].length === 0) return null;
-                return (
-                  <SelectGroup key={cat.id}>
-                    <SelectLabel className="text-[10px] text-mirage-500 border-b border-mirage-100 dark:border-mirage-800 mx-2 mt-1">
-                      {cat.name}
-                    </SelectLabel>
-                    {groupedInventory[cat.id].map((i: any) => (
-                      <SelectItem key={i.id} value={i.id} className="text-xs pl-6">
-                        {i.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                );
-              })}
-            </SelectContent>
-          </Select>
-        )}
-        <input
-          type="text"
-          placeholder="資源名稱"
-          value={form.name}
-          onChange={e => setForm({ ...form, name: e.target.value })}
-          className="flex-1 min-w-0 h-full bg-transparent px-2 text-xs font-black outline-none"
-        />
-      </div>
-
-      <div className="grid grid-cols-4 gap-1 bg-mirage-100 dark:bg-mirage-900 p-1 rounded-full">
-        {[
-          { id: "dots", label: "寶石" },
-          { id: "bar", label: "能量條" },
-          { id: "number", label: "數字" },
-          { id: "dice", label: "擲骰池" }
-        ].map(m => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => {
+            onValueChange={val => {
               playClickSound();
-              setForm({ ...form, trackerType: m.id });
+              const tmpl = TRACKER_TEMPLATES.find(t => t.name === val);
+              if (tmpl) setForm({ ...tmpl, id: undefined });
             }}
-            className={cn(
-              "h-7 rounded-full text-[11px] font-black transition-all outline-none",
-              form.trackerType === m.id ? "bg-[#bb99ff] text-slate-950 shadow-sm" : "text-mirage-400"
-            )}
           >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <Select value={form.maxMode || "fixed"} onValueChange={v => setForm({ ...form, maxMode: v })}>
-          <SelectTrigger className="h-8 rounded-full bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="z-[9999] rounded-2xl">
-            <SelectItem value="fixed" className="text-xs">固定上限</SelectItem>
-            <SelectItem value="pb" className="text-xs">熟練加值</SelectItem>
-            {Object.entries(ABILITY_NAMES).map(([k, lbl]) => (
-              <SelectItem key={k} value={k} className="text-xs">{lbl}調整值</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {form.maxMode === "fixed" ? (
-          <div className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5">
-            <span className="text-[10px] font-black text-mirage-400 shrink-0">上限</span>
-            <input
-              type="number"
-              min={0}
-              max={999}
-              value={form.max}
-              onChange={e => setForm({ ...form, max: Math.max(0, Number(e.target.value)) })}
-              className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
-            />
-          </div>
-        ) : (
-          <div className="flex items-center justify-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-8 px-3 text-xs font-black text-emerald-400 font-mono">
-            計算上限 {computedMax}
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <Select
-          value={form.restType || "short"}
-          onValueChange={v =>
-            setForm({
-              ...form,
-              restType: v,
-              shortRestRecovery: v === "short" ? "full" : form.shortRestRecovery
-            })
-          }
-        >
-          <SelectTrigger className="h-8 rounded-full bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="z-[9999] rounded-2xl">
-            <SelectItem value="short" className="text-xs">短休與長休恢復</SelectItem>
-            <SelectItem value="long" className="text-xs">長休恢復</SelectItem>
-            <SelectItem value="none" className="text-xs">僅手動調整</SelectItem>
-          </SelectContent>
-        </Select>
-
-        {form.trackerType === "dice" ? (
-          <Select value={form.dieFace || "d8"} onValueChange={v => setForm({ ...form, dieFace: v })}>
-            <SelectTrigger className="h-8 rounded-full bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
-              <SelectValue />
+            <SelectTrigger className="w-full h-9 bg-white dark:bg-mirage-900 rounded-full font-bold text-xs border-mirage-200 dark:border-mirage-800 px-3.5">
+              <SelectValue placeholder="快速套用職業資源模板..." />
             </SelectTrigger>
-            <SelectContent position="popper" className="z-[9999] rounded-2xl">
-              {["d4", "d6", "d8", "d10", "d12"].map(d => (
-                <SelectItem key={d} value={d} className="text-xs">骰面 {d}</SelectItem>
+            <SelectContent className="rounded-2xl z-[9999]">
+              {TRACKER_TEMPLATES.map(t => (
+                <SelectItem key={t.name} value={t.name} className="rounded-xl font-bold text-xs">
+                  {t.name}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
-        ) : form.restType === "long" ? (
+        )}
+
+        <div className="flex w-full items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-10 px-2 gap-1.5">
+          {(chargeableActions.length > 0 || (inventory && inventory.length > 0)) && (
+            <Select
+              value={linkSelectValue}
+              onValueChange={v => {
+                playClickSound();
+                if (v === "none") {
+                  setForm({ ...form, linkedItemId: null, linkedActionId: null });
+                  return;
+                }
+                if (v.startsWith("act:")) {
+                  const actId = v.slice(4);
+                  const act = chargeableActions.find(a => a.id === actId);
+                  if (act) {
+                    const charge = resolveActionCharge(act, profBonus);
+                    setForm({
+                      ...form,
+                      linkedActionId: actId,
+                      linkedItemId: null,
+                      name: act.name,
+                      maxMode: act.restMaxMode === "pb" ? "pb" : "fixed",
+                      max: charge.max,
+                      ...buildRestFieldsForMode(getUnifiedRestMode(act), act),
+                      description: act.description || form.description
+                    });
+                  }
+                  return;
+                }
+                if (v.startsWith("inv:")) {
+                  const invId = v.slice(4);
+                  const item = inventory.find((i: any) => i.id === invId);
+                  if (item) {
+                    setForm({
+                      ...form,
+                      linkedItemId: invId,
+                      linkedActionId: null,
+                      name: item.name,
+                      trackerType: "number",
+                      ...buildRestFieldsForMode("manual"),
+                      description: item.description || form.description
+                    });
+                  }
+                }
+              }}
+            >
+              <SelectTrigger
+                title="連結動作充能或背包消耗品"
+                className={cn(
+                  "w-7 h-7 p-0 border-none rounded-full flex items-center justify-center shrink-0",
+                  linkSelectValue !== "none"
+                    ? "bg-[#bb99ff]/25 text-[#bb99ff]"
+                    : "bg-mirage-100 dark:bg-mirage-800 text-[#bb99ff]"
+                )}
+              >
+                <Link2Icon className="size-3.5" />
+              </SelectTrigger>
+              <SelectContent position="popper" sideOffset={4} className="z-[9999] max-h-[240px] overflow-y-auto rounded-2xl">
+                <SelectItem value="none" className="rounded-xl text-xs font-bold text-mirage-400">
+                  不綁定・獨立資源
+                </SelectItem>
+                {chargeableActions.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel className="text-[10px] font-black text-[#bb99ff] border-b border-mirage-100 dark:border-mirage-800 mx-2 mt-1">
+                      綁定動作充能
+                    </SelectLabel>
+                    {chargeableActions.map(act => (
+                      <SelectItem key={act.id} value={`act:${act.id}`} className="text-xs pl-6">
+                        {act.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {INVENTORY_CATEGORIES.map(cat => {
+                  if (!groupedInventory[cat.id] || groupedInventory[cat.id].length === 0) return null;
+                  return (
+                    <SelectGroup key={cat.id}>
+                      <SelectLabel className="text-[10px] text-mirage-500 border-b border-mirage-100 dark:border-mirage-800 mx-2 mt-1">
+                        背包・{cat.name}
+                      </SelectLabel>
+                      {groupedInventory[cat.id].map((i: any) => (
+                        <SelectItem key={i.id} value={`inv:${i.id}`} className="text-xs pl-6">
+                          {i.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          )}
+          <input
+            type="text"
+            placeholder="資源名稱"
+            value={form.name}
+            onChange={e => setForm({ ...form, name: e.target.value })}
+            className="flex-1 min-w-0 h-full bg-transparent px-2 text-sm font-black outline-none"
+          />
+        </div>
+
+        {linkedActionObj && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-[#bb99ff]/15 border border-[#bb99ff]/35 text-[11px] font-bold text-[#7c3aed] dark:text-[#d8b4fe]">
+            <span className="truncate">
+              已同步動作「{linkedActionObj.name}」，上限與休息規則依動作設定
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setForm({ ...form, linkedActionId: null });
+              }}
+              className="text-[10px] font-black underline shrink-0 outline-none"
+            >
+              解除
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-4 gap-1 bg-mirage-200/70 dark:bg-mirage-900 p-1 rounded-full">
+          {[
+            { id: "dots", label: "寶石" },
+            { id: "bar", label: "能量條" },
+            { id: "number", label: "數字" },
+            { id: "dice", label: "擲骰池" }
+          ].map(m => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                playClickSound();
+                setForm({ ...form, trackerType: m.id });
+              }}
+              className={cn(
+                "h-8 rounded-full text-xs font-black transition-all outline-none",
+                form.trackerType === m.id ? "bg-[#bb99ff] text-slate-950 shadow-sm" : "text-mirage-500"
+              )}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
           <Select
-            value={form.shortRestRecovery || "none"}
-            onValueChange={v => setForm({ ...form, shortRestRecovery: v })}
+            disabled={Boolean(form.linkedActionId)}
+            value={form.maxMode || "fixed"}
+            onValueChange={v => {
+              playClickSound();
+              setForm({ ...form, maxMode: v });
+            }}
           >
-            <SelectTrigger className="h-8 rounded-full bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
+            <SelectTrigger className="h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper" className="z-[9999] rounded-2xl">
-              <SelectItem value="none" className="text-xs">短休不回</SelectItem>
-              <SelectItem value="one" className="text-xs">短休回 1 點</SelectItem>
-              <SelectItem value="half" className="text-xs">短休回一半</SelectItem>
+              <SelectItem value="fixed" className="text-xs">固定上限</SelectItem>
+              <SelectItem value="pb" className="text-xs">熟練加值</SelectItem>
+              {Object.entries(ABILITY_NAMES).map(([k, lbl]) => (
+                <SelectItem key={k} value={k} className="text-xs">{lbl}調整值</SelectItem>
+              ))}
             </SelectContent>
           </Select>
-        ) : (
-          <div className="flex items-center bg-mirage-50 dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-8 gap-1.5">
-            <span className="text-[10px] font-black text-mirage-400 shrink-0">步長</span>
+
+          {form.maxMode === "fixed" ? (
+            <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+              <span className="text-[10px] font-black text-mirage-400 shrink-0">上限</span>
+              <input
+                type="number"
+                min={0}
+                max={999}
+                value={form.max}
+                onChange={e => setForm({ ...form, max: Math.max(0, Number(e.target.value)) })}
+                className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center justify-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-9 px-3 text-xs font-black text-emerald-500 font-mono">
+              上限 {computedMax}
+            </div>
+          )}
+        </div>
+
+        {/* Rest Recovery Selector + Clean Non-Duplicate Extra Controls */}
+        <Select
+          disabled={Boolean(form.linkedItemId || form.linkedActionId)}
+          value={activeRestMode}
+          onValueChange={(v: UnifiedRestMode) => {
+            playClickSound();
+            setForm({
+              ...form,
+              ...buildRestFieldsForMode(v, form)
+            });
+          }}
+        >
+          <SelectTrigger className="h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3.5">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" className="z-[9999] rounded-2xl">
+            {UNIFIED_REST_MODE_OPTIONS.map(opt => (
+              <SelectItem key={opt.value} value={opt.value} className="text-xs rounded-xl">
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <div className={cn("grid gap-2", hasPartialRecovery || isDicePool ? "grid-cols-2" : "grid-cols-1")}>
+          {activeRestMode === "short_partial_long_full" && (
+            <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+              <span className="text-[10px] font-black text-teal-400 shrink-0">短休回</span>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={form.shortRestRecoveryAmount ?? 1}
+                onChange={e =>
+                  setForm({
+                    ...form,
+                    shortRestRecovery: "custom",
+                    shortRestRecoveryAmount: Math.max(1, Number(e.target.value))
+                  })
+                }
+                className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
+              />
+              <span className="text-[10px] font-bold text-mirage-400 shrink-0">次</span>
+            </div>
+          )}
+
+          {activeRestMode === "long_partial" && (
+            <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+              <span className="text-[10px] font-black text-sky-400 shrink-0">長休回</span>
+              <input
+                type="text"
+                value={form.longRestRecoveryAmount ?? "1"}
+                onChange={e =>
+                  setForm({
+                    ...form,
+                    longRestRecovery: "custom",
+                    longRestRecoveryAmount: e.target.value
+                  })
+                }
+                placeholder="1 或 1d6+1"
+                className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
+              />
+            </div>
+          )}
+
+          {isDicePool && (
+            <Select
+              value={form.dieFace || "d8"}
+              onValueChange={v => {
+                playClickSound();
+                setForm({ ...form, dieFace: v });
+              }}
+            >
+              <SelectTrigger className="h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" className="z-[9999] rounded-2xl">
+                {["d4", "d6", "d8", "d10", "d12"].map(d => (
+                  <SelectItem key={d} value={d} className="text-xs">骰面 {d}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          <div className="flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 px-3 h-9 gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-black text-mirage-400 shrink-0">
+              <span>單次增減</span>
+              <FloatingHoverCard
+                cardWidth={210}
+                content="每次點擊加減按鈕時增減的點數。一般次數設為 1；大型點數池如聖療池可設為 5 或 10。"
+              >
+                <QuestionMarkCircledIcon className="size-3 text-mirage-400 cursor-help" />
+              </FloatingHoverCard>
+            </span>
             <input
               type="number"
               min={1}
@@ -2368,79 +2363,114 @@ function ResourceWorkshopForm({ initialData, profBonus, abilities, onSave, onCan
               className="flex-1 min-w-0 bg-transparent text-center text-xs font-black outline-none"
             />
           </div>
-        )}
+        </div>
+
+        {/* Theme Color & Icon */}
+        <div className="grid grid-cols-2 gap-2">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                onClick={() => playClickSound()}
+                className="w-full h-9 flex justify-between items-center bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 rounded-full px-3"
+              >
+                <div className="flex items-center gap-2">
+                  <span className={cn("w-4 h-4 rounded-full", getSpellVisualTheme(form.color).orb)} />
+                  <span className="text-xs font-bold">{getSpellVisualTheme(form.color).label}</span>
+                </div>
+                <ChevronDownIcon className="size-3.5 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="z-[9999] w-56 p-2.5 rounded-2xl bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800">
+              <div className="grid grid-cols-5 gap-1.5">
+                {SPELL_VISUAL_THEMES.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setForm({ ...form, color: t.id });
+                    }}
+                    className={cn(
+                      "flex flex-col items-center gap-1 p-1 rounded-xl border outline-none",
+                      form.color === t.id ? "border-[#bb99ff] bg-[#bb99ff]/15" : "border-transparent"
+                    )}
+                  >
+                    <span className={cn("w-4 h-4 rounded-full", t.orb)} />
+                    <span className="text-[9px] font-bold text-mirage-400">{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                onClick={() => playClickSound()}
+                className="w-full h-9 flex justify-between items-center bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 rounded-full px-3"
+              >
+                <div className="flex items-center gap-2">
+                  <span>{TRACKER_ICONS[form.icon] || TRACKER_ICONS.gem}</span>
+                  <span className="text-xs font-bold">圖示</span>
+                </div>
+                <ChevronDownIcon className="size-3.5 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="z-[9999] w-auto p-2.5 rounded-2xl bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800">
+              <div className="grid grid-cols-4 gap-1.5">
+                {Object.keys(TRACKER_ICONS).map(k => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setForm({ ...form, icon: k });
+                    }}
+                    className={cn(
+                      "w-8 h-8 rounded-full flex items-center justify-center border outline-none",
+                      form.icon === k ? "border-[#bb99ff] text-[#bb99ff] bg-[#bb99ff]/15" : "border-transparent text-mirage-400"
+                    )}
+                  >
+                    {TRACKER_ICONS[k]}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+
+        {/* Description with Wide Standalone Rich Text Editor Trigger */}
+        <div className="flex flex-col gap-1.5 shrink-0 pb-4">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-black text-mirage-400">規則說明</span>
+            <RichTextEditTrigger
+              onClick={() =>
+                openRichTextEditorModal({
+                  title: `資源說明排版：${form.name || "未命名資源"}`,
+                  initialValue: form.description || "",
+                  onSave: val => setForm((prev: any) => ({ ...prev, description: val }))
+                })
+              }
+            />
+          </div>
+          <textarea
+            value={form.description || ""}
+            onChange={e => setForm({ ...form, description: e.target.value })}
+            placeholder="輸入資源規則說明..."
+            className="h-40 shrink-0 w-full rounded-2xl border border-mirage-200 dark:border-mirage-800 bg-white dark:bg-mirage-900 px-3.5 py-2.5 text-xs leading-relaxed outline-none resize-none editor-scrollbar [scrollbar-gutter:stable]"
+          />
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="w-full h-8 flex justify-between items-center bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 rounded-full px-3">
-              <div className="flex items-center gap-2">
-                <span className={cn("w-4 h-4 rounded-full", getSpellVisualTheme(form.color).orb)} />
-                <span className="text-[11px] font-bold">{getSpellVisualTheme(form.color).label}</span>
-              </div>
-              <ChevronDownIcon className="size-3.5 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="z-[9999] w-56 p-2.5 rounded-2xl bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800">
-            <div className="grid grid-cols-5 gap-1.5">
-              {SPELL_VISUAL_THEMES.map(t => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setForm({ ...form, color: t.id })}
-                  className={cn(
-                    "flex flex-col items-center gap-1 p-1 rounded-xl border outline-none",
-                    form.color === t.id ? "border-[#bb99ff] bg-[#bb99ff]/15" : "border-transparent"
-                  )}
-                >
-                  <span className={cn("w-4 h-4 rounded-full", t.orb)} />
-                  <span className="text-[9px] font-bold text-mirage-400">{t.label}</span>
-                </button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="outline" className="w-full h-8 flex justify-between items-center bg-mirage-50 dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 rounded-full px-3">
-              <div className="flex items-center gap-2">
-                <span>{TRACKER_ICONS[form.icon] || TRACKER_ICONS.gem}</span>
-                <span className="text-[11px] font-bold">圖示</span>
-              </div>
-              <ChevronDownIcon className="size-3.5 opacity-50" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="z-[9999] w-auto p-2.5 rounded-2xl bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800">
-            <div className="grid grid-cols-4 gap-1.5">
-              {Object.keys(TRACKER_ICONS).map(k => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setForm({ ...form, icon: k })}
-                  className={cn(
-                    "w-8 h-8 rounded-xl flex items-center justify-center border outline-none",
-                    form.icon === k ? "border-[#bb99ff] text-[#bb99ff] bg-[#bb99ff]/15" : "border-transparent text-mirage-400"
-                  )}
-                >
-                  {TRACKER_ICONS[k]}
-                </button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-      </div>
-
-      <textarea
-        value={form.description || ""}
-        onChange={e => setForm({ ...form, description: e.target.value })}
-        placeholder="輸入資源規則說明，點擊卡片時顯示..."
-        className="min-h-[56px] w-full rounded-2xl border border-mirage-200 dark:border-mirage-800 bg-mirage-50 dark:bg-mirage-900 px-3 py-2 text-xs outline-none resize-none"
-      />
-
-      <div className="flex justify-end gap-2 pt-2 border-t border-mirage-100 dark:border-mirage-800">
-        <Button variant="ghost" className="rounded-full font-bold text-xs h-8 px-4 text-mirage-500" onClick={onCancel}>
+      {/* Fixed Footer */}
+      <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-t border-mirage-200 dark:border-mirage-800 flex justify-end gap-2">
+        <Button
+          variant="ghost"
+          className="rounded-full font-bold text-xs h-8 px-4 text-mirage-500"
+          onClick={onCancel}
+        >
           取消
         </Button>
         <Button
@@ -2449,7 +2479,7 @@ function ResourceWorkshopForm({ initialData, profBonus, abilities, onSave, onCan
           onClick={() => onSave(form)}
           disabled={!form.name.trim()}
         >
-          儲存
+          <CheckIcon className="size-3.5 mr-1" /> 儲存
         </Button>
       </div>
     </div>

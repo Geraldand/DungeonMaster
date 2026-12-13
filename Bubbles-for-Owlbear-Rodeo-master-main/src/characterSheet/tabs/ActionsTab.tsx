@@ -41,7 +41,9 @@ import {
   getActionForms,
   MorphIcon,
   readShardedMetadataArray,
-  saveCompactMetadataArray
+  saveCompactMetadataArray,
+  extractLinkedStatuses,
+  analyzeConditionImpacts
 } from "../SheetComponents";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
 import {
@@ -174,12 +176,16 @@ export default function ActionsTab() {
     ["action", "bonus_action", "reaction", "free_action", "feature"].includes(a.type)
   );
 
+  const linkedStatuses = extractLinkedStatuses(token.item);
+  const conditionImpacts = analyzeConditionImpacts(linkedStatuses);
+
   const effectiveStats = computeEffectiveStats(
     token.abilities,
     token.armorClass,
     allActionTabActions,
     token.spells || [],
-    Number(rawMetadata.exhaustion) || 0
+    Number(rawMetadata.exhaustion) || 0,
+    conditionImpacts.conditionIds
   );
 
   // Filter hidden actions out for players
@@ -693,7 +699,17 @@ export default function ActionsTab() {
           })}
         </div>
       </div>
+      {!isReadOnly && conditionImpacts.incapacitatedReasons.length > 0 && (
+        <div className="px-3.5 py-2 rounded-2xl bg-rose-500/15 border border-rose-400/45 text-rose-500 dark:text-rose-300 text-[11px] font-black">
+          受 {conditionImpacts.incapacitatedReasons.join("、")} 影響陷入失能，目前無法執行動作、附贈動作與反應
+        </div>
+      )}
 
+      {!isReadOnly && conditionImpacts.hasBless && (
+        <div className="px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-600 dark:text-emerald-300 text-[11px] font-black text-center">
+          祝福生效中：攻擊檢定可額外加 1d4
+        </div>
+      )}
       {/* Player Readonly View: Direct Flat Cards Without Sub-Category Accordions */}
       {isReadOnly ? (
         readonlyFilteredActions.length === 0 ? (
@@ -717,6 +733,7 @@ export default function ActionsTab() {
                 onUpdate={() => {}}
                 passiveTotals={effectiveStats.passiveTotals}
                 profBonus={profBonus}
+                charLevel={token.level || 1}
                 tokenAbilities={effectiveStats.effectiveAbilities}
                 role={role}
                 canCastEmbers={canCastEmbers}
@@ -894,6 +911,7 @@ export default function ActionsTab() {
                           onToggleFormSwitch={handleToggleFormSwitch}
                           passiveTotals={effectiveStats.passiveTotals}
                           profBonus={profBonus}
+                          charLevel={token.level || 1}
                           tokenAbilities={effectiveStats.effectiveAbilities}
                           role={role}
                           canCastEmbers={canCastEmbers}

@@ -1,5 +1,5 @@
 // File: src/characterSheet/JournalModal.tsx
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import {
   Cross2Icon,
@@ -9,7 +9,7 @@ import {
   UploadIcon,
   DownloadIcon,
   EyeOpenIcon,
-  Pencil1Icon
+  EyeClosedIcon
 } from "@radix-ui/react-icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -26,12 +26,12 @@ import {
   JOURNAL_PAPER_THEMES,
   getJournalPaperTheme,
   stripNoteFormatting,
-  NoteContentRenderer,
   JournalBookIcon,
   PinTackIcon,
-  SearchMagnifyIcon,
-  ChecklistIcon
+  SearchMagnifyIcon
 } from "./SheetComponents";
+import { PaperRichTextRenderer, RichTextCanvasEditor } from "./RichTextSystem";
+import GlossaryManagerModal from "./GlossaryManagerModal";
 
 export interface JournalEntry {
   id: string;
@@ -66,7 +66,8 @@ export default function JournalModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("all");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
-  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [showLivePreview, setShowLivePreview] = useState(true);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [initialized, setInitialized] = useState(false);
 
   const [draft, setDraft] = useState<JournalEntry>(() => createBlankNote());
@@ -76,8 +77,6 @@ export default function JournalModal({
   const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const triggerToast = (msg: string) => {
     setToastMsg(msg);
@@ -167,59 +166,6 @@ export default function JournalModal({
   const isDirty = JSON.stringify(draft) !== savedSnapshot;
   const activePaper = getJournalPaperTheme(draft.color);
 
-  // Wrap selected text or insert line syntax at cursor
-  const applyTextFormat = (mode: "heading" | "bold" | "italic" | "highlight" | "quote" | "divider" | "checklist") => {
-    playClickSound();
-    setIsPreviewing(false);
-    const el = textareaRef.current;
-    const text = draft.content || "";
-    const start = el ? el.selectionStart : text.length;
-    const end = el ? el.selectionEnd : text.length;
-    const selected = text.slice(start, end);
-
-    let insertion = "";
-    let cursorOffset = 0;
-
-    if (mode === "bold") {
-      const inner = selected || "粗體文字";
-      insertion = `**${inner}**`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "italic") {
-      const inner = selected || "斜體文字";
-      insertion = `*${inner}*`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "highlight") {
-      const inner = selected || "重點標記";
-      insertion = `==${inner}==`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "heading") {
-      const prefix = start > 0 && text[start - 1] !== "\n" ? "\n" : "";
-      insertion = `${prefix}# ${selected || "段落標題"}`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "quote") {
-      const prefix = start > 0 && text[start - 1] !== "\n" ? "\n" : "";
-      insertion = `${prefix}> ${selected || "引言內容"}`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "divider") {
-      const prefix = start > 0 && text[start - 1] !== "\n" ? "\n" : "";
-      insertion = `${prefix}---\n`;
-      cursorOffset = start + insertion.length;
-    } else if (mode === "checklist") {
-      const prefix = start > 0 && text[start - 1] !== "\n" ? "\n" : "";
-      insertion = `${prefix}- [ ] ${selected}`;
-      cursorOffset = start + insertion.length;
-    }
-
-    const nextText = text.slice(0, start) + insertion + text.slice(end);
-    setDraft(prev => ({ ...prev, content: nextText }));
-    window.setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-        textareaRef.current.setSelectionRange(cursorOffset, cursorOffset);
-      }
-    }, 10);
-  };
-
   const handleTogglePreviewChecklist = (lineIdx: number) => {
     playClickSound();
     const lines = (draft.content || "").replace(/\r\n?/g, "\n").split("\n");
@@ -252,10 +198,9 @@ export default function JournalModal({
       createdAt: draft.createdAt || Date.now()
     };
 
-    // Guard against OBR's 16KB per-metadata-key limit on extremely long notes
     const byteSize = new Blob([JSON.stringify(finalCard)]).size;
     if (byteSize > 14800) {
-      triggerToast("單篇筆記已接近 16KB 上限，請拆分為兩篇儲存");
+      triggerToast("單篇筆記接近容量上限，請拆分為兩篇儲存");
       return;
     }
 
@@ -323,7 +268,7 @@ export default function JournalModal({
         playClickSound();
         triggerToast(`已匯入 ${imported.length} 則筆記`);
       } catch {
-        triggerToast("匯入失敗，請確認 JSON 格式");
+        triggerToast("匯入失敗，請確認格式");
       }
     };
     reader.readAsText(file);
@@ -352,14 +297,14 @@ export default function JournalModal({
         </div>
       )}
 
-      {/* Top header */}
-      <div className="shrink-0 px-5 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
+      {/* Top Header */}
+      <div className="shrink-0 px-4 py-2.5 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center">
             <JournalBookIcon className="size-3.5" />
           </div>
           <h2 className="text-sm font-black">冒險日誌</h2>
-          <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-mirage-100 dark:bg-mirage-800 text-mirage-500">
+          <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-mirage-100 dark:bg-mirage-800 text-mirage-500">
             {allCards.length}
           </span>
           {isDirty && (
@@ -369,33 +314,69 @@ export default function JournalModal({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => OBR.modal.close("com.yourname.character-sheet-extension/journal-modal")}
-          className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
-        >
-          <Cross2Icon className="size-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              setShowLivePreview(p => !p);
+            }}
+            title={showLivePreview ? "隱藏右側預覽" : "顯示右側即時預覽"}
+            className={cn(
+              "h-8 px-2.5 rounded-full text-xs font-black border flex items-center gap-1 transition-colors outline-none",
+              showLivePreview
+                ? "bg-[#bb99ff]/15 text-[#7c3aed] dark:text-[#d8b4fe] border-[#bb99ff]/40"
+                : "bg-mirage-100 dark:bg-mirage-800 text-mirage-400 border-transparent"
+            )}
+          >
+            {showLivePreview ? <EyeOpenIcon className="size-3.5" /> : <EyeClosedIcon className="size-3.5" />}
+            <span>預覽</span>
+          </button>
+
+          <Button
+            style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
+            className="rounded-full text-xs font-black h-8 px-4 border-none"
+            disabled={!draft.title.trim()}
+            onClick={handleSave}
+          >
+            <CheckIcon className="mr-1 size-3.5" /> 儲存
+          </Button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              OBR.modal.close("com.yourname.character-sheet-extension/journal-modal");
+            }}
+            aria-label="關閉"
+            className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none"
+          >
+            <Cross2Icon className="size-4" />
+          </button>
+        </div>
       </div>
 
-      {/* 2-column body */}
+      {/* 3-Column Balanced Workspace: Compact List | Editor | Live Paper Preview */}
       <div className="flex-1 min-h-0 grid grid-cols-12 divide-x divide-mirage-200 dark:divide-mirage-800 overflow-hidden">
-        {/* Left column: Search, category tags, note list, import/export */}
-        <div className="col-span-4 h-full min-h-0 flex flex-col p-3 bg-mirage-100/40 dark:bg-mirage-900/30 gap-2.5 overflow-hidden">
+        {/* Left Compact List (3 cols) */}
+        <div className="col-span-3 h-full min-h-0 flex flex-col p-2.5 bg-mirage-100/40 dark:bg-mirage-900/30 gap-2 overflow-hidden">
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="flex-1 flex items-center bg-white dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 h-8 px-3 gap-1.5">
+            <div className="flex-1 flex items-center bg-white dark:bg-mirage-950 rounded-full border border-mirage-200 dark:border-mirage-800 h-8 px-2.5 gap-1.5 min-w-0">
               <SearchMagnifyIcon className="size-3.5 text-mirage-400 shrink-0" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="搜尋標題或內容..."
+                placeholder="搜尋..."
                 className="flex-1 min-w-0 bg-transparent text-xs font-bold outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {
+                    playClickSound();
+                    setSearchQuery("");
+                  }}
                   className="text-mirage-400 hover:text-white outline-none"
                 >
                   <Cross2Icon className="size-3" />
@@ -410,11 +391,11 @@ export default function JournalModal({
                 const blank = createBlankNote();
                 setDraft(blank);
                 setSavedSnapshot(JSON.stringify(blank));
-                setIsPreviewing(false);
               }}
-              className="h-8 px-3 rounded-full bg-[#bb99ff] text-slate-950 text-xs font-black shrink-0 hover:opacity-90 outline-none flex items-center gap-1"
+              title="新增筆記"
+              className="w-8 h-8 rounded-full bg-[#bb99ff] text-slate-950 shrink-0 hover:opacity-90 outline-none flex items-center justify-center"
             >
-              <PlusIcon className="size-3.5" /> 新增
+              <PlusIcon className="size-4" />
             </button>
           </div>
 
@@ -426,7 +407,7 @@ export default function JournalModal({
                 setTagFilter("all");
               }}
               className={cn(
-                "px-2.5 py-0.5 rounded-full text-[11px] font-black border shrink-0 outline-none",
+                "px-2 py-0.5 rounded-full text-[10.5px] font-black border shrink-0 outline-none",
                 tagFilter === "all"
                   ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff]"
                   : "bg-white dark:bg-mirage-950 text-mirage-500 border-mirage-200 dark:border-mirage-800"
@@ -443,7 +424,7 @@ export default function JournalModal({
                   setTagFilter(prev => (prev === t.id ? "all" : t.id));
                 }}
                 className={cn(
-                  "px-2.5 py-0.5 rounded-full text-[11px] font-bold border shrink-0 outline-none",
+                  "px-2 py-0.5 rounded-full text-[10.5px] font-bold border shrink-0 outline-none",
                   tagFilter === t.id
                     ? "bg-[#bb99ff] text-slate-950 border-[#bb99ff]"
                     : "bg-white dark:bg-mirage-950 text-mirage-500 border-mirage-200 dark:border-mirage-800"
@@ -460,14 +441,14 @@ export default function JournalModal({
               }}
               className="ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 text-mirage-400 shrink-0 outline-none"
             >
-              {sortOrder === "newest" ? "新至舊" : "舊至新"}
+              {sortOrder === "newest" ? "最新" : "最舊"}
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar flex flex-col gap-1.5 pr-0.5">
+          <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] flex flex-col gap-1.5 pr-0.5">
             {filteredCards.length === 0 ? (
               <div className="py-10 text-center text-xs font-bold text-mirage-400">
-                尚無符合的筆記
+                尚無筆記
               </div>
             ) : (
               filteredCards.map(card => {
@@ -490,17 +471,17 @@ export default function JournalModal({
                       loadNoteIntoEditor(card);
                     }}
                     className={cn(
-                      "p-2.5 rounded-2xl border cursor-pointer transition-all flex flex-col gap-1",
+                      "p-2 rounded-2xl border cursor-pointer transition-all flex flex-col gap-1",
                       isCurrent
                         ? "bg-[#bb99ff]/15 border-[#bb99ff]"
                         : "bg-white dark:bg-mirage-950 border-mirage-200/70 dark:border-mirage-800/70 hover:border-mirage-400"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         <span
                           style={{ backgroundColor: cardPaper.bg, borderColor: cardPaper.accent }}
-                          className="w-3 h-3 rounded-full border-2 shrink-0"
+                          className="w-2.5 h-2.5 rounded-full border-2 shrink-0"
                         />
                         <span className="text-xs font-black truncate">{card.title || "無標題"}</span>
                       </div>
@@ -511,9 +492,9 @@ export default function JournalModal({
                             e.stopPropagation();
                             handleTogglePin(card);
                           }}
-                          aria-label={card.pinned ? "取消釘選" : "釘選"}
+                          aria-label="釘選"
                           className={cn(
-                            "p-1 rounded-full outline-none transition-colors",
+                            "p-0.5 rounded-full outline-none transition-colors",
                             card.pinned ? "text-amber-400" : "text-mirage-400 hover:text-amber-400"
                           )}
                         >
@@ -525,9 +506,9 @@ export default function JournalModal({
                             e.stopPropagation();
                             handleDelete(card.id);
                           }}
-                          aria-label="刪除筆記"
+                          aria-label="刪除"
                           className={cn(
-                            "p-1 rounded-full outline-none transition-colors",
+                            "p-0.5 rounded-full outline-none transition-colors",
                             isConfirming
                               ? "bg-rose-600 text-white"
                               : "text-mirage-400 hover:text-rose-500"
@@ -542,12 +523,12 @@ export default function JournalModal({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-mirage-500 dark:text-mirage-400 truncate flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10.5px] text-mirage-500 dark:text-mirage-400 truncate flex-1">
                         {cleanPreview || "無內容"}
                       </span>
                       {tagInfo && (
-                        <span className={cn("text-[10px] font-bold px-2 py-0.2 rounded-full shrink-0", tagInfo.bg, tagInfo.color)}>
+                        <span className={cn("text-[9.5px] font-bold px-1.5 py-0.2 rounded-full shrink-0", tagInfo.bg, tagInfo.color)}>
                           {tagInfo.label}
                         </span>
                       )}
@@ -559,7 +540,10 @@ export default function JournalModal({
           </div>
 
           <div className="shrink-0 pt-2 border-t border-mirage-200 dark:border-mirage-800 flex items-center gap-1.5">
-            <label className="flex-1 h-7 rounded-full bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] flex items-center justify-center gap-1 text-[11px] font-bold cursor-pointer transition-colors">
+            <label
+              onClick={() => playClickSound()}
+              className="flex-1 h-7 rounded-full bg-white dark:bg-mirage-950 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] flex items-center justify-center gap-1 text-[11px] font-bold cursor-pointer transition-colors"
+            >
               <UploadIcon className="size-3 text-[#bb99ff]" />
               <span>匯入</span>
               <input type="file" accept=".json" className="hidden" onChange={handleImport} />
@@ -575,21 +559,32 @@ export default function JournalModal({
           </div>
         </div>
 
-        {/* Right column: Paper theme selector, 7-icon toolbar, and styled canvas */}
-        <div className="col-span-8 h-full min-h-0 flex flex-col p-4 gap-2.5 overflow-hidden">
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <div className="flex-1 min-w-[180px] flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-9 px-4">
+        {/* Center Editor Column (5 cols or 9 cols when preview hidden) */}
+        <div
+          className={cn(
+            "h-full min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden",
+            showLivePreview ? "col-span-5" : "col-span-9"
+          )}
+        >
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <div className="flex-1 min-w-[140px] flex items-center bg-white dark:bg-mirage-900 rounded-full border border-mirage-200 dark:border-mirage-800 h-9 px-3.5">
               <input
                 type="text"
                 value={draft.title}
                 onChange={e => setDraft({ ...draft, title: e.target.value })}
-                placeholder="輸入筆記標題..."
+                placeholder="筆記標題..."
                 className="flex-1 min-w-0 bg-transparent text-sm font-black outline-none"
               />
             </div>
 
-            <Select value={draft.tag || "none"} onValueChange={v => setDraft({ ...draft, tag: v })}>
-              <SelectTrigger className="w-24 h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-3">
+            <Select
+              value={draft.tag || "none"}
+              onValueChange={v => {
+                playClickSound();
+                setDraft({ ...draft, tag: v });
+              }}
+            >
+              <SelectTrigger className="w-22 h-9 rounded-full bg-white dark:bg-mirage-900 border-mirage-200 dark:border-mirage-800 text-xs font-bold px-2.5">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper" className="z-[9999] rounded-2xl">
@@ -602,19 +597,19 @@ export default function JournalModal({
               </SelectContent>
             </Select>
 
-            {/* Single Curated Paper Theme Swatch Picker */}
             <Popover>
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  aria-label="選擇紙張風格"
-                  className="h-9 px-3 rounded-full bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] flex items-center gap-2 text-xs font-bold outline-none transition-colors shrink-0"
+                  onClick={() => playClickSound()}
+                  title="紙張風格"
+                  className="h-9 px-2.5 rounded-full bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 hover:border-[#bb99ff] flex items-center gap-1.5 text-xs font-bold outline-none transition-colors shrink-0"
                 >
                   <span
                     style={{ backgroundColor: activePaper.bg, borderColor: activePaper.accent }}
                     className="w-4 h-4 rounded-full border-2 shrink-0"
                   />
-                  <span>{activePaper.label}</span>
+                  <span className="max-w-[54px] truncate">{activePaper.label}</span>
                 </button>
               </PopoverTrigger>
               <PopoverContent
@@ -661,7 +656,7 @@ export default function JournalModal({
                 playClickSound();
                 setDraft({ ...draft, pinned: !draft.pinned });
               }}
-              aria-label="釘選筆記"
+              title="釘選筆記"
               className={cn(
                 "h-9 w-9 rounded-full border flex items-center justify-center transition-all outline-none shrink-0",
                 draft.pinned
@@ -673,155 +668,51 @@ export default function JournalModal({
             </button>
           </div>
 
-          {/* 7-Icon Simple Formatting Toolbar + Preview Toggle */}
-          <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-full bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 shrink-0">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => applyTextFormat("heading")}
-                aria-label="標題"
-                className="w-7 h-7 rounded-full hover:bg-[#bb99ff]/20 hover:text-[#bb99ff] text-xs font-black flex items-center justify-center transition-colors outline-none"
-              >
-                H
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("bold")}
-                aria-label="粗體"
-                className="w-7 h-7 rounded-full hover:bg-[#bb99ff]/20 hover:text-[#bb99ff] text-xs font-black flex items-center justify-center transition-colors outline-none"
-              >
-                B
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("italic")}
-                aria-label="斜體"
-                className="w-7 h-7 rounded-full hover:bg-[#bb99ff]/20 hover:text-[#bb99ff] text-xs italic font-serif font-bold flex items-center justify-center transition-colors outline-none"
-              >
-                I
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("highlight")}
-                aria-label="重點標記"
-                className="w-7 h-7 rounded-full hover:bg-amber-500/20 hover:text-amber-400 flex items-center justify-center transition-colors outline-none"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m9 11-6 6v3h9l3-3" />
-                  <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("quote")}
-                aria-label="引言"
-                className="w-7 h-7 rounded-full hover:bg-[#bb99ff]/20 hover:text-[#bb99ff] flex items-center justify-center transition-colors outline-none"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z" />
-                  <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("divider")}
-                aria-label="分隔線"
-                className="w-7 h-7 rounded-full hover:bg-[#bb99ff]/20 hover:text-[#bb99ff] flex items-center justify-center transition-colors outline-none"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                  <line x1="4" y1="12" x2="20" y2="12" />
-                </svg>
-              </button>
-              <button
-                type="button"
-                onClick={() => applyTextFormat("checklist")}
-                aria-label="待辦清單"
-                className="w-7 h-7 rounded-full hover:bg-emerald-500/20 hover:text-emerald-400 flex items-center justify-center transition-colors outline-none"
-              >
-                <ChecklistIcon className="size-3.5" />
-              </button>
-            </div>
+          <RichTextCanvasEditor
+            value={draft.content}
+            onChange={nextContent => setDraft(prev => ({ ...prev, content: nextContent }))}
+            mode="journal"
+            compact={true}
+            onOpenGlossary={() => setGlossaryOpen(true)}
+            placeholder="寫下冒險紀錄、線索、任務待辦..."
+          />
 
-            <button
-              type="button"
-              onClick={() => {
-                playClickSound();
-                setIsPreviewing(p => !p);
-              }}
-              aria-label={isPreviewing ? "返回編輯" : "預覽紙張效果"}
-              className={cn(
-                "h-7 px-3 rounded-full text-[11px] font-black flex items-center gap-1 transition-all outline-none",
-                isPreviewing
-                  ? "bg-[#bb99ff] text-slate-950"
-                  : "bg-mirage-100 dark:bg-mirage-800 text-mirage-500 hover:text-white"
-              )}
-            >
-              {isPreviewing ? <Pencil1Icon className="size-3" /> : <EyeOpenIcon className="size-3" />}
-              <span>{isPreviewing ? "編輯" : "預覽"}</span>
-            </button>
+          <div className="shrink-0 flex items-center justify-between text-[11px] font-mono font-bold text-mirage-400 px-1">
+            <span>{draft.content.length} 字</span>
+            <span>Ctrl+Z / Ctrl+Y</span>
           </div>
+        </div>
 
-          {/* Paper Canvas: Live Styled Textarea or Rendered Paper Preview */}
-          {isPreviewing ? (
+        {/* Right Live Styled Paper Preview (4 cols) */}
+        {showLivePreview && (
+          <div className="col-span-4 h-full min-h-0 flex flex-col p-3 bg-mirage-100/40 dark:bg-black/25 overflow-hidden">
             <div
               style={{
                 backgroundColor: activePaper.bg,
                 color: activePaper.text,
                 borderColor: activePaper.border
               }}
-              className="flex-1 min-h-0 w-full rounded-3xl border-2 p-5 overflow-y-auto editor-scrollbar shadow-inner"
+              className="flex-1 min-h-0 w-full rounded-3xl border-2 p-5 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] shadow-inner flex flex-col"
             >
               <div
                 style={{ borderColor: activePaper.border }}
-                className="text-[21px] font-black pb-2 mb-3 border-b break-words"
+                className="text-[20px] font-black pb-2 mb-3 border-b break-words shrink-0"
               >
                 {draft.title || "無標題"}
               </div>
-              <NoteContentRenderer
-                content={draft.content}
-                theme={activePaper}
-                onToggleChecklist={handleTogglePreviewChecklist}
-              />
-            </div>
-          ) : (
-            <textarea
-              ref={textareaRef}
-              value={draft.content}
-              onChange={e => setDraft({ ...draft, content: e.target.value })}
-              style={{
-                backgroundColor: activePaper.bg,
-                color: activePaper.text,
-                borderColor: activePaper.border
-              }}
-              placeholder="寫下冒險紀錄、線索、任務待辦..."
-              className="flex-1 min-h-0 w-full rounded-3xl border-2 p-4 text-[17px] outline-none resize-none editor-scrollbar leading-relaxed shadow-inner placeholder:opacity-50"
-            />
-          )}
-
-          <div className="shrink-0 flex items-center justify-between pt-2 border-t border-mirage-200 dark:border-mirage-800">
-            <span className="text-[11px] font-bold text-mirage-400">{draft.content.length} 字</span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                className="rounded-full text-xs font-bold h-8 px-4 text-mirage-500"
-                onClick={() =>
-                  OBR.modal.close("com.yourname.character-sheet-extension/journal-modal")
-                }
-              >
-                關閉
-              </Button>
-              <Button
-                style={{ backgroundColor: "#bb99ff", color: "#0f172a" }}
-                className="rounded-full text-xs font-black h-8 px-6 border-none"
-                disabled={!draft.title.trim()}
-                onClick={handleSave}
-              >
-                <CheckIcon className="mr-1 size-3.5" /> 儲存筆記
-              </Button>
+              <div className="flex-1 min-w-0">
+                <PaperRichTextRenderer
+                  content={draft.content}
+                  theme={activePaper}
+                  onToggleChecklist={handleTogglePreviewChecklist}
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
+
+      {glossaryOpen && <GlossaryManagerModal onClose={() => setGlossaryOpen(false)} />}
     </div>
   );
 }

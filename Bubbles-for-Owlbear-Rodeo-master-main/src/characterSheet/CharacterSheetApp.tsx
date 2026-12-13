@@ -23,7 +23,14 @@ import {
   DEFAULT_CAMPAIGN_SETTINGS,
   parseCampaignSettings,
 } from "@/metadataHelpers/settingMetadataHelpers";
-import { getPluginMetadata } from "@/metadataHelpers/metadataHelpers";
+import {
+  getPluginMetadata,
+  readChunkedMetadataValue,
+  writeChunkedMetadataValue,
+  hasRoomCompendium,
+  readRoomCompendium,
+  buildRoomCompendiumPatch,
+} from "@/metadataHelpers/metadataHelpers";
 import {
   getAbilityModifier,
   getProficiencyBonus,
@@ -33,11 +40,12 @@ import {
 import {
   CONDITIONS_2024,
   DAMAGE_TYPES,
-  XP_THRESHOLDS,
+  XP_THRESHOLDS
 } from "@/constants/dndSettings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   LockClosedIcon,
   EyeOpenIcon,
@@ -59,7 +67,10 @@ import {
 import { cn } from "@/lib/utils";
 import {
   playClickSound,
+  playChangingSound,
   playLevelUpSound,
+  playHealingSound,
+  playRemoveSound,
   HeaderNumericInput,
   computeEffectiveStats,
   EyeVisionIcon,
@@ -71,13 +82,21 @@ import {
   ConcentrationIcon,
   DiceD20Icon,
   JournalBookIcon,
+  MorphIcon,
   getUnifiedSpells,
   computePreparedSpellLimit,
   saveCompactMetadataArray,
   readShardedMetadataArray,
   upsertCompactMetadataItem,
   removeCompactMetadataItem,
-  
+  BookOpenIcon,
+  openGlossaryModal,
+  getFormVisualTheme,
+  resolveRollAdvantage,
+  INITIATIVE_METADATA_ID,
+  extractLinkedStatuses,
+  formatLinkedStatusDuration,
+  analyzeConditionImpacts
 } from "./SheetComponents";
 import { LightboxOverlay } from "./ImageCropper";
 import { TokenProvider } from "./TokenContext";
@@ -86,6 +105,13 @@ import ActionsTab from "./tabs/ActionsTab";
 import SpellsTab from "./tabs/SpellsTab";
 import InfoTab from "./tabs/InfoTab";
 import InventoryTab from "./tabs/InventoryTab";
+
+const FIXED_HIT_DIE_AVG: Record<string, number> = {
+  d6: 4,
+  d8: 5,
+  d10: 6,
+  d12: 7
+};
 
 const getStorageKey = (key: string) => {
   if (
@@ -98,6 +124,8 @@ const getStorageKey = (key: string) => {
       "journalCards",
       "inventory",
       "currency",
+      "portraitLore",
+      "portraitGallery",
     ].includes(key)
   ) {
     return getPluginId(key);
@@ -109,6 +137,7 @@ const getMetadataHash = (item: any) => {
   if (!item || !item.metadata) return "";
   const relevantKeys = [
     PLUGIN_METADATA_ID,
+    INITIATIVE_METADATA_ID,
     getPluginId("actions"),
     getPluginId("spells"),
     getPluginId("spellSlots"),
@@ -117,6 +146,8 @@ const getMetadataHash = (item: any) => {
     getPluginId("journalCards"),
     getPluginId("inventory"),
     getPluginId("currency"),
+    getPluginId("portraitLore"),
+    getPluginId("portraitGallery"),
   ];
   const extracted: Record<string, any> = {};
 
@@ -177,6 +208,81 @@ const getHealthStatus = (health: number, maxHealth: number) => {
     isBloodied: false,
   };
 };
+
+function getLinkedStatusPillClass(tone?: string, name?: string): string {
+  if (tone === "buff" || name === "祝福" || name === "隱形") {
+    return "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-400/45";
+  }
+  if (tone === "debuff" || name === "中毒" || name === "恐慌" || name === "目盲" || name === "耳聾" || name === "倒地" || name === "詛咒") {
+    return "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-400/45";
+  }
+  if (tone === "custom") {
+    return "bg-[#bb99ff]/15 text-[#7c3aed] dark:text-[#d8b4fe] border-[#bb99ff]/45";
+  }
+  return "bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-400/45";
+}
+
+function HpMathInput({
+  value,
+  isReadOnly,
+  onCommit,
+  className
+}: {
+  value: number;
+  isReadOnly: boolean;
+  onCommit: (rawExpr: string) => void;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+
+  const commit = () => {
+    setFocused(false);
+    const trimmed = draft.trim();
+    if (!trimmed || trimmed === String(value)) {
+      setDraft(String(value));
+      return;
+    }
+    if (/^[+-]?\d+$/.test(trimmed)) {
+      onCommit(trimmed);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      readOnly={isReadOnly}
+      value={draft}
+      title="可直接輸入數字，或輸入 -12 扣血、+8 回血"
+      onFocus={e => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={e => {
+        const v = e.target.value;
+        if (/^[+-]?\d*$/.test(v)) setDraft(v);
+      }}
+      onBlur={commit}
+      onKeyDown={e => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setDraft(String(value));
+          setFocused(false);
+          e.currentTarget.blur();
+        }
+      }}
+      className={cn("outline-none text-center", className)}
+    />
+  );
+}
+
 export default function CharacterSheetApp({
   tokenId,
   role = "GM",
@@ -205,24 +311,23 @@ export default function CharacterSheetApp({
     DEFAULT_CAMPAIGN_SETTINGS
   );
 
-  // Lightbox gallery & DM full-page portrait/lore management state
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isEditingPortrait, setIsEditingPortrait] = useState(false);
   const [galleryDraft, setGalleryDraft] = useState<string[]>([]);
   const [loreDraft, setLoreDraft] = useState<string>("");
   const [syncPortraitToGroup, setSyncPortraitToGroup] = useState<boolean>(true);
 
-  // Level-up guided modal state
   const [levelUpOpen, setLevelUpOpen] = useState(false);
   const [levelUpDie, setLevelUpDie] = useState<string>("d8");
   const [levelUpHpGainInput, setLevelUpHpGainInput] = useState<string>("");
   const [levelUpHealCurrent, setLevelUpHealCurrent] = useState<boolean>(true);
 
-  // Concentration check modal state
   const [concModalOpen, setConcModalOpen] = useState(false);
   const [concDamageInput, setConcDamageInput] = useState<string>("");
   const [sheetToast, setSheetToast] = useState<string | null>(null);
-
+  const [hpPopoverOpen, setHpPopoverOpen] = useState(false);
+  const [hpDeltaInput, setHpDeltaInput] = useState<string>("");
+  const [hpHalfDamage, setHpHalfDamage] = useState<boolean>(false);
   const compendiumRef = useRef<Compendium>({ actions: {}, spells: {} });
   useEffect(() => {
     compendiumRef.current = compendium;
@@ -231,13 +336,13 @@ export default function CharacterSheetApp({
   const lastMetadataRef = useRef<string>("");
   const lastNameRef = useRef<string>("");
   const prevHealthRef = useRef<number | null>(null);
+  const prevInventoryIdsRef = useRef(null as Map<string, string> | null);
 
   const showSheetToast = useCallback((msg: string) => {
     setSheetToast(msg);
-    window.setTimeout(() => setSheetToast((prev) => (prev === msg ? null : prev)), 2200);
+    window.setTimeout(() => setSheetToast((prev) => (prev === msg ? null : prev)), 2400);
   }, []);
 
-  // Keep diceLink synced with the active character sheet
   useEffect(() => {
     setActiveRollContext(tokenId, name);
     return () => {
@@ -248,8 +353,8 @@ export default function CharacterSheetApp({
   useEffect(() => {
     let isMounted = true;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const COMPENDIUM_META_ID = getPluginId("global_compendium");
     prevHealthRef.current = null;
+    prevInventoryIdsRef.current = null;
 
     const load = async () => {
       const [roomMeta, items] = await Promise.all([
@@ -258,10 +363,7 @@ export default function CharacterSheetApp({
       ]);
       if (!isMounted) return;
 
-      const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || {
-        actions: {},
-        spells: {},
-      };
+      const currentCompendium = readRoomCompendium(roomMeta) as Compendium;
       setCompendium(currentCompendium);
       compendiumRef.current = currentCompendium;
       setCampaignSettings(parseCampaignSettings(getPluginMetadata(roomMeta)));
@@ -273,6 +375,10 @@ export default function CharacterSheetApp({
         const parsed = parseItems(items, currentCompendium)[0];
         setToken(parsed);
         prevHealthRef.current = parsed.health;
+        const initInvMap = new Map<string, string>();
+        (parsed.inventory || []).forEach(inv => initInvMap.set(inv.id, inv.name));
+        prevInventoryIdsRef.current = initInvMap;
+
         const currentName = getName(items[0], true);
         setName(currentName);
 
@@ -285,11 +391,13 @@ export default function CharacterSheetApp({
     const unsubRoom = OBR.room.onMetadataChange((meta) => {
       if (!isMounted) return;
       setCampaignSettings(parseCampaignSettings(getPluginMetadata(meta)));
-      if (meta[COMPENDIUM_META_ID]) {
-        const newCompendium = meta[COMPENDIUM_META_ID] as Compendium;
-        setCompendium(newCompendium);
-        compendiumRef.current = newCompendium;
-        setToken((prev) => (prev ? parseItems([prev.item], newCompendium)[0] : null));
+      if (hasRoomCompendium(meta)) {
+        const newCompendium = readRoomCompendium(meta) as Compendium;
+        if (JSON.stringify(newCompendium) !== JSON.stringify(compendiumRef.current)) {
+          setCompendium(newCompendium);
+          compendiumRef.current = newCompendium;
+          setToken((prev) => (prev ? parseItems([prev.item], newCompendium)[0] : null));
+        }
       }
     });
 
@@ -322,6 +430,70 @@ export default function CharacterSheetApp({
     };
   }, [tokenId]);
 
+  // Automatically remove linked actions or spells when a backpack item is deleted or sold externally
+  useEffect(() => {
+    if (!token) return;
+    const rawMeta = (token.item.metadata[PLUGIN_METADATA_ID] as any) || {};
+    const readOnly = role === "PLAYER" && rawMeta.sheetPermission === "readonly";
+
+    const currentMap = new Map<string, string>();
+    (token.inventory || []).forEach(inv => currentMap.set(inv.id, inv.name));
+
+    const prevMap = prevInventoryIdsRef.current;
+    prevInventoryIdsRef.current = currentMap;
+    if (!prevMap || readOnly) return;
+
+    const removedIds = new Set<string>();
+    for (const oldId of prevMap.keys()) {
+      if (!currentMap.has(oldId)) removedIds.add(oldId);
+    }
+    if (removedIds.size === 0) return;
+
+    const linkedActions = (token.actions || []).filter(
+      a => a.linkedInventoryId && removedIds.has(a.linkedInventoryId)
+    );
+    const linkedSpells = (token.spells || []).filter(
+      s => (s as any).linkedInventoryId && removedIds.has((s as any).linkedInventoryId)
+    );
+
+    if (linkedActions.length === 0 && linkedSpells.length === 0) return;
+
+    const actionsKey = getPluginId("actions");
+    const spellsKey = getPluginId("spells");
+    const removedNames = [
+      ...linkedActions.map(a => a.name),
+      ...linkedSpells.map(s => s.name)
+    ];
+
+    OBR.scene.items
+      .updateItems([tokenId], items => {
+        if (items.length === 0) return;
+        const item = items[0];
+        if (linkedActions.length > 0) {
+          const dropActIds = new Set(linkedActions.map(a => a.id));
+          const list = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey);
+          saveCompactMetadataArray(
+            item.metadata,
+            actionsKey,
+            list.filter(a => !dropActIds.has(a.id))
+          );
+        }
+        if (linkedSpells.length > 0) {
+          const dropSpIds = new Set(linkedSpells.map(s => s.id));
+          const list = readShardedMetadataArray<CustomSpell>(item.metadata, spellsKey);
+          saveCompactMetadataArray(
+            item.metadata,
+            spellsKey,
+            list.filter(s => !dropSpIds.has(s.id))
+          );
+        }
+      })
+      .then(() => {
+        showSheetToast(`已同步移除離身裝備關聯：${removedNames.join("、")}`);
+      })
+      .catch(() => {});
+  }, [token?.inventory, token?.actions, token?.spells, tokenId, role, showSheetToast]);
+
   // Automatically trigger concentration Constitution save modal when HP drops
   useEffect(() => {
     if (!token) return;
@@ -342,13 +514,15 @@ export default function CharacterSheetApp({
   }, [token?.health, campaignSettings.autoConcPrompt, role]);
 
   const COMPACT_ARRAY_KEYS = new Set(["actions", "spells", "trackers", "journalCards", "inventory"]);
+  const CHUNKED_VALUE_KEYS = new Set(["portraitLore", "portraitGallery"]);
 
   const updateTokenData = async (key: string, value: any) => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
 
     const storageKey = getStorageKey(key);
-    const shouldShard = COMPACT_ARRAY_KEYS.has(key) && Array.isArray(value);
+    const shouldShardArray = COMPACT_ARRAY_KEYS.has(key) && Array.isArray(value);
+    const shouldChunkValue = CHUNKED_VALUE_KEYS.has(key);
 
     setToken((prev) => {
       if (!prev) return prev;
@@ -358,8 +532,10 @@ export default function CharacterSheetApp({
         pluginMeta[key] = value;
         newMetadata[PLUGIN_METADATA_ID] = pluginMeta;
       } else {
-        if (shouldShard) {
+        if (shouldShardArray) {
           saveCompactMetadataArray(newMetadata, storageKey, value);
+        } else if (shouldChunkValue) {
+          writeChunkedMetadataValue(newMetadata, storageKey, value);
         } else {
           newMetadata[storageKey] = value;
         }
@@ -383,8 +559,10 @@ export default function CharacterSheetApp({
           metadata[key] = value;
           item.metadata[PLUGIN_METADATA_ID] = metadata;
         } else {
-          if (shouldShard) {
+          if (shouldShardArray) {
             saveCompactMetadataArray(item.metadata, storageKey, value);
+          } else if (shouldChunkValue) {
+            writeChunkedMetadataValue(item.metadata, storageKey, value);
           } else {
             item.metadata[storageKey] = value;
           }
@@ -415,6 +593,8 @@ export default function CharacterSheetApp({
         } else {
           if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
             saveCompactMetadataArray(newMetadata, storageKey, v);
+          } else if (CHUNKED_VALUE_KEYS.has(k)) {
+            writeChunkedMetadataValue(newMetadata, storageKey, v);
           } else if (k === "spellSlots" && v && typeof v === "object") {
             const slotPrefix = `${storageKey}_`;
             for (const mk of Object.keys(newMetadata)) {
@@ -442,6 +622,8 @@ export default function CharacterSheetApp({
           } else {
             if (COMPACT_ARRAY_KEYS.has(k) && Array.isArray(v)) {
               saveCompactMetadataArray(item.metadata, storageKey, v);
+            } else if (CHUNKED_VALUE_KEYS.has(k)) {
+              writeChunkedMetadataValue(item.metadata, storageKey, v);
             } else if (k === "spellSlots" && v && typeof v === "object") {
               const slotPrefix = `${storageKey}_`;
               for (const mk of Object.keys(item.metadata)) {
@@ -463,8 +645,6 @@ export default function CharacterSheetApp({
     type: "actions" | "spells",
     data: CustomAction | CustomSpell
   ) => {
-    const COMPENDIUM_META_ID = getPluginId("global_compendium");
-
     setCompendium((prev) => ({
       ...prev,
       [type]: {
@@ -474,19 +654,17 @@ export default function CharacterSheetApp({
     }));
 
     const roomMeta = await OBR.room.getMetadata();
-    const currentCompendium = (roomMeta[COMPENDIUM_META_ID] as Compendium) || {
-      actions: {},
-      spells: {},
-    };
+    const currentCompendium = readRoomCompendium(roomMeta) as Compendium;
 
-    const newCompendium = {
+    const newCompendium: Compendium = {
       ...currentCompendium,
       [type]: {
         ...currentCompendium[type],
         [data.id]: data,
       },
     };
-    await OBR.room.setMetadata({ [COMPENDIUM_META_ID]: newCompendium });
+    const patch = buildRoomCompendiumPatch(roomMeta, newCompendium);
+    await OBR.room.setMetadata(patch);
   };
 
   const updateTokenArrayItem = async (
@@ -503,21 +681,12 @@ export default function CharacterSheetApp({
     setToken((prev) => {
       if (!prev) return prev;
       const newMetadata = { ...prev.item.metadata };
-      const currentArray = [...((newMetadata[storageKey] as any[]) || [])];
-      const targetIndex = currentArray.findIndex((x) => x.id === itemId);
-
-      if (targetIndex !== -1) {
-        const existingLocal = (newMetadata[flatKey] as object) || currentArray[targetIndex] || {};
-        const updatedItem = { ...existingLocal, ...updates };
-        currentArray[targetIndex] = updatedItem;
-        newMetadata[storageKey] = currentArray;
-        newMetadata[flatKey] = updatedItem;
-      } else {
-        const newItem = { ...updates, id: itemId };
-        currentArray.push(newItem);
-        newMetadata[storageKey] = currentArray;
-        newMetadata[flatKey] = newItem;
-      }
+      const existingLocal =
+        readChunkedMetadataValue<Record<string, any>>(newMetadata, flatKey) ||
+        readShardedMetadataArray<any>(newMetadata, storageKey).find((x) => x.id === itemId) ||
+        {};
+      const updatedItem = { ...existingLocal, ...updates, id: itemId };
+      upsertCompactMetadataItem(newMetadata, storageKey, updatedItem);
 
       const newItem = { ...prev.item, metadata: newMetadata };
       return parseItems([newItem], compendiumRef.current)[0];
@@ -525,12 +694,11 @@ export default function CharacterSheetApp({
 
     await OBR.scene.items.updateItems([tokenId], (items) => {
       for (const item of items) {
-        let existingData = item.metadata[flatKey];
-        if (!existingData) {
-          const legacyArray = (item.metadata[storageKey] as any[]) || [];
-          existingData = legacyArray.find((x) => x.id === itemId) || {};
-        }
-        const mergedItem = { ...(existingData as object), ...updates, id: itemId };
+        const existingData =
+          readChunkedMetadataValue<Record<string, any>>(item.metadata, flatKey) ||
+          readShardedMetadataArray<any>(item.metadata, storageKey).find((x) => x.id === itemId) ||
+          {};
+        const mergedItem = { ...existingData, ...updates, id: itemId };
         upsertCompactMetadataItem(item.metadata, storageKey, mergedItem);
       }
     });
@@ -570,30 +738,17 @@ export default function CharacterSheetApp({
     if (role === "PLAYER" && rawMeta.sheetPermission === "readonly") return;
 
     const storageKey = getStorageKey(key);
-    const flatKey = `${storageKey}_${itemId}`;
 
     setToken((prev) => {
       if (!prev) return prev;
       const newMetadata = { ...prev.item.metadata };
-
-      const currentArray = [...((newMetadata[storageKey] as any[]) || [])];
-      const targetIndex = currentArray.findIndex((x) => x.id === itemId);
-      if (targetIndex !== -1) {
-        currentArray.splice(targetIndex, 1);
-        newMetadata[storageKey] = currentArray;
-      }
-      delete newMetadata[flatKey];
+      removeCompactMetadataItem(newMetadata, storageKey, itemId);
 
       if (newMetadata[PLUGIN_METADATA_ID]) {
         const pluginMeta = { ...(newMetadata[PLUGIN_METADATA_ID] as any) };
-        if (pluginMeta[key]) {
-          const legacyArray = [...pluginMeta[key]];
-          const legacyIdx = legacyArray.findIndex((x) => x.id === itemId);
-          if (legacyIdx !== -1) {
-            legacyArray.splice(legacyIdx, 1);
-            pluginMeta[key] = legacyArray;
-            newMetadata[PLUGIN_METADATA_ID] = pluginMeta;
-          }
+        if (Array.isArray(pluginMeta[key])) {
+          pluginMeta[key] = pluginMeta[key].filter((x: any) => x?.id !== itemId);
+          newMetadata[PLUGIN_METADATA_ID] = pluginMeta;
         }
       }
 
@@ -606,20 +761,14 @@ export default function CharacterSheetApp({
         removeCompactMetadataItem(item.metadata, storageKey, itemId);
 
         const legacyMetadata = (item.metadata[PLUGIN_METADATA_ID] as any) || {};
-        if (legacyMetadata[key]) {
-          const legacyArray = [...legacyMetadata[key]];
-          const legacyTargetIndex = legacyArray.findIndex((x) => x.id === itemId);
-          if (legacyTargetIndex !== -1) {
-            legacyArray.splice(legacyTargetIndex, 1);
-            legacyMetadata[key] = legacyArray;
-            item.metadata[PLUGIN_METADATA_ID] = legacyMetadata;
-          }
+        if (Array.isArray(legacyMetadata[key])) {
+          legacyMetadata[key] = legacyMetadata[key].filter((x: any) => x?.id !== itemId);
+          item.metadata[PLUGIN_METADATA_ID] = legacyMetadata;
         }
       }
     });
   };
 
-  // Apply a metadata mutation to all sibling tokens sharing the same syncGroupId
   const syncToGroup = async (mutator: (item: any) => void): Promise<number> => {
     const rawMeta = (token?.item.metadata[PLUGIN_METADATA_ID] as any) || {};
     const groupId = typeof rawMeta.syncGroupId === "string" ? rawMeta.syncGroupId : "";
@@ -657,13 +806,24 @@ export default function CharacterSheetApp({
   const revealedInfo: string[] = Array.isArray(rawMetadata.revealedInfo)
     ? rawMetadata.revealedInfo
     : [];
-  const portraitGallery: string[] = Array.isArray(rawMetadata.portraitGallery)
-    ? rawMetadata.portraitGallery.filter((u: unknown) => typeof u === "string" && u.trim() !== "")
+  const rawPortraitGallery =
+    readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitGallery")) ??
+    rawMetadata.portraitGallery;
+  const portraitGallery: string[] = Array.isArray(rawPortraitGallery)
+    ? rawPortraitGallery.filter((u: unknown): u is string => typeof u === "string" && u.trim() !== "")
     : [];
+  const rawPortraitLore =
+    readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitLore")) ??
+    rawMetadata.portraitLore;
   const portraitLore: string =
-    typeof rawMetadata.portraitLore === "string" ? rawMetadata.portraitLore : "";
+    typeof rawPortraitLore === "string" ? rawPortraitLore : "";
   const trimmedLore = portraitLore.trim();
   const hasRichProfile = Boolean(trimmedLore || portraitGallery.length > 0);
+
+  // Scheme C1: read active statuses from the linked Initiative/Status tracker extension
+  const linkedStatuses = extractLinkedStatuses(token.item);
+  const conditionImpacts = analyzeConditionImpacts(linkedStatuses);
+  const activeConditions = conditionImpacts.conditionIds;
 
   const isReadOnly = role === "PLAYER" && sheetPermission === "readonly";
   const isGmReadonlyMode = role === "GM" && sheetPermission === "readonly";
@@ -679,7 +839,8 @@ export default function CharacterSheetApp({
     token.armorClass,
     token.actions || [],
     token.spells || [],
-    exhaustionLevel
+    exhaustionLevel,
+    activeConditions
   );
   const {
     passiveTotals,
@@ -693,6 +854,10 @@ export default function CharacterSheetApp({
   const dexMod = getAbilityModifier(effectiveAbilities.dex);
   const conMod = getAbilityModifier(effectiveAbilities.con);
   const initiativeTotal = dexMod + passiveTotals.initiative;
+  const initiativeRollMode = resolveRollAdvantage(
+    passiveTotals.advantageTargets.initiative,
+    passiveTotals.disadvantageTargets.initiative
+  );
   const unifiedSpells = getUnifiedSpells(token.spells || [], rawMetadata.spellbook || []);
   const spellcastingMod =
     token.spellcastingAbility !== "none"
@@ -716,22 +881,29 @@ export default function CharacterSheetApp({
       (maxCantripLimit > 0 && preparedCantripCount > maxCantripLimit));
   const hasAcModifier = effectiveAC !== baseAC;
 
-  // Compute trait summaries identical to StatsTab for player readonly bar
   const traits: CharacterTraitsConfig = rawMetadata.characterTraits || {};
   const baseWalkSpeed = Number(traits.walkSpeed) || 0;
-  const effectiveWalkSpeed =
+  const rawWalkSpeed =
     baseWalkSpeed > 0
       ? Math.max(0, baseWalkSpeed + passiveTotals.speedBonus)
       : passiveTotals.speedBonus > 0
       ? Math.max(0, 30 + passiveTotals.speedBonus)
       : 0;
+  const effectiveWalkSpeed = conditionImpacts.zeroSpeedReasons.length > 0 ? 0 : rawWalkSpeed;
 
   const speedEntries: { label: string; detail: string; highlight?: boolean }[] = [];
-  if (baseWalkSpeed > 0 || passiveTotals.speedBonus !== 0) {
+  if (baseWalkSpeed > 0 || passiveTotals.speedBonus !== 0 || conditionImpacts.zeroSpeedReasons.length > 0) {
     speedEntries.push({
       label: "步行速度",
       detail: `${effectiveWalkSpeed} 呎`,
-      highlight: passiveTotals.speedBonus !== 0,
+      highlight: passiveTotals.speedBonus !== 0 || conditionImpacts.zeroSpeedReasons.length > 0,
+    });
+  }
+  if (conditionImpacts.zeroSpeedReasons.length > 0) {
+    speedEntries.push({
+      label: `無法移動：${conditionImpacts.zeroSpeedReasons.join("、")}`,
+      detail: "速度歸零",
+      highlight: true,
     });
   }
   passiveTotals.speedSources.forEach((s) => {
@@ -776,7 +948,128 @@ export default function CharacterSheetApp({
     .filter(Boolean);
   const proficienciesText = (traits.proficiencies || "").trim();
 
-  // Level-up eligibility for both Milestone and XP modes
+  // Quick HP damage/heal expression handler (absorbs temp HP first on damage)
+  const handleHpMathCommit = async (rawExpr: string) => {
+    if (isReadOnly) return;
+    if (rawExpr.startsWith("-")) {
+      const dmg = Math.abs(parseInt(rawExpr, 10)) || 0;
+      if (dmg <= 0) return;
+      playRemoveSound();
+      const curTemp = Math.max(0, token.tempHealth || 0);
+      const absorbed = Math.min(curTemp, dmg);
+      const remaining = dmg - absorbed;
+      const nextTemp = curTemp - absorbed;
+      const nextHp = Math.max(0, token.health - remaining);
+      await updateMultipleTokenData({
+        [TEMP_HEALTH_METADATA_ID]: nextTemp,
+        [HEALTH_METADATA_ID]: nextHp,
+      });
+      showSheetToast(
+        absorbed > 0
+          ? `受到 ${dmg} 傷害（臨時吸收 ${absorbed}，HP -${remaining}）`
+          : `受到 ${dmg} 傷害`
+      );
+      return;
+    }
+
+    if (rawExpr.startsWith("+")) {
+      const heal = parseInt(rawExpr.slice(1), 10) || 0;
+      if (heal <= 0) return;
+      playHealingSound();
+      const nextHp =
+        token.maxHealth > 0
+          ? Math.min(token.maxHealth, token.health + heal)
+          : token.health + heal;
+      await updateTokenData(HEALTH_METADATA_ID, nextHp);
+      showSheetToast(`恢復 ${nextHp - token.health} 生命值`);
+      return;
+    }
+
+    const directVal = Math.max(0, parseInt(rawExpr, 10) || 0);
+    if (directVal < token.health) {
+      playRemoveSound();
+    }
+    await updateTokenData(HEALTH_METADATA_ID, directVal);
+  };
+
+  const parsedHpDelta = Math.max(0, parseInt(hpDeltaInput.trim(), 10) || 0);
+  const previewDamageVal = hpHalfDamage ? Math.floor(parsedHpDelta / 2) : parsedHpDelta;
+
+  const handleApplyHpCalc = async (mode: "damage" | "heal" | "temp") => {
+    if (isReadOnly || parsedHpDelta <= 0) return;
+
+    if (mode === "damage") {
+      const dmg = previewDamageVal;
+      if (dmg <= 0) {
+        playClickSound();
+        setHpPopoverOpen(false);
+        setHpDeltaInput("");
+        setHpHalfDamage(false);
+        showSheetToast("半傷減免後未受到傷害");
+        return;
+      }
+      playRemoveSound();
+      const curTemp = Math.max(0, token.tempHealth || 0);
+      const absorbed = Math.min(curTemp, dmg);
+      const remaining = dmg - absorbed;
+      const nextTemp = curTemp - absorbed;
+      const nextHp = Math.max(0, token.health - remaining);
+      await updateMultipleTokenData({
+        [TEMP_HEALTH_METADATA_ID]: nextTemp,
+        [HEALTH_METADATA_ID]: nextHp,
+      });
+      showSheetToast(
+        absorbed > 0
+          ? `受到 ${dmg} 傷害（臨時吸收 ${absorbed}，HP -${remaining}）`
+          : `受到 ${dmg} 傷害`
+      );
+    } else if (mode === "heal") {
+      playHealingSound();
+      const nextHp =
+        token.maxHealth > 0
+          ? Math.min(token.maxHealth, token.health + parsedHpDelta)
+          : token.health + parsedHpDelta;
+      const actualGain = Math.max(0, nextHp - token.health);
+      await updateTokenData(HEALTH_METADATA_ID, nextHp);
+      showSheetToast(`恢復 ${actualGain} 生命值`);
+    } else {
+      playClickSound();
+      await updateTokenData(TEMP_HEALTH_METADATA_ID, parsedHpDelta);
+      showSheetToast(`已獲得 ${parsedHpDelta} 點臨時生命`);
+    }
+
+    setHpDeltaInput("");
+    setHpHalfDamage(false);
+    setHpPopoverOpen(false);
+  };
+  const handleExitActiveFormFromHeader = async () => {
+    if (isReadOnly) return;
+    playChangingSound();
+    const actionsKey = getPluginId("actions");
+    await OBR.scene.items.updateItems([tokenId], items => {
+      if (items.length === 0) return;
+      const item = items[0] as any;
+      const meta = (item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
+      if (meta.formImageBackup) {
+        if (meta.formImageBackup.image) item.image = { ...meta.formImageBackup.image };
+        if (meta.formImageBackup.grid) item.grid = { ...meta.formImageBackup.grid };
+        if (meta.formImageBackup.scale) item.scale = { ...meta.formImageBackup.scale };
+        if (meta.formImageBackup.clearTempHpOnExit !== false) {
+          meta[TEMP_HEALTH_METADATA_ID] = 0;
+          delete meta.tempHpSource;
+        }
+        delete meta.formImageBackup;
+      }
+      const fullList = readShardedMetadataArray<CustomAction>(item.metadata, actionsKey);
+      const nextArr = fullList.map(entry =>
+        entry.isFormActive ? { ...entry, isFormActive: false, activeFormId: "" } : entry
+      );
+      saveCompactMetadataArray(item.metadata, actionsKey, nextArr);
+      item.metadata[PLUGIN_METADATA_ID] = meta;
+    });
+    showSheetToast("已解除變身型態");
+  };
+
   const currentLevel = token.level || 1;
   const currentXp = Number(rawMetadata.xp) || 0;
   const nextLevelXp = XP_THRESHOLDS[currentLevel + 1] || XP_THRESHOLDS[XP_THRESHOLDS.length - 1];
@@ -793,6 +1086,8 @@ export default function CharacterSheetApp({
     levelUpHpGainInput.trim() !== "" &&
     !Number.isNaN(parsedLevelUpHpGain) &&
     parsedLevelUpHpGain >= 1;
+
+  const fixedLevelUpGain = Math.max(1, (FIXED_HIT_DIE_AVG[levelUpDie] || 5) + conMod);
 
   const openLevelUpDialog = () => {
     playClickSound();
@@ -825,7 +1120,6 @@ export default function CharacterSheetApp({
     showSheetToast(`已升至 Lv ${nextLvl}，生命上限 +${gain}`);
   };
 
-  // Portrait gallery and lore editor actions for DM
   const openPortraitLightbox = () => {
     playClickSound();
     setGalleryDraft([...portraitGallery]);
@@ -845,8 +1139,8 @@ export default function CharacterSheetApp({
           setGalleryDraft((prev) => Array.from(new Set([...prev, ...urls])));
         }
       }
-    } catch (e) {
-      console.warn("Failed to pick OBR gallery images", e);
+    } catch {
+      // Ignore cancelled asset picker
     }
   };
 
@@ -874,9 +1168,11 @@ export default function CharacterSheetApp({
 
     if (syncGroupId && syncPortraitToGroup) {
       const count = await syncToGroup((item) => {
+        writeChunkedMetadataValue(item.metadata, getPluginId("portraitGallery"), cleanedGallery);
+        writeChunkedMetadataValue(item.metadata, getPluginId("portraitLore"), cleanedLore);
         const m = { ...((item.metadata[PLUGIN_METADATA_ID] as any) || {}) };
-        m.portraitGallery = cleanedGallery;
-        m.portraitLore = cleanedLore;
+        delete m.portraitGallery;
+        delete m.portraitLore;
         item.metadata[PLUGIN_METADATA_ID] = m;
       });
       if (count > 0) {
@@ -890,7 +1186,6 @@ export default function CharacterSheetApp({
     setIsEditingPortrait(false);
   };
 
-  // Toggle AC visibility for readonly players directly from the AC card
   const handleToggleAcReveal = async () => {
     if (!isGmReadonlyMode) return;
     playClickSound();
@@ -908,7 +1203,6 @@ export default function CharacterSheetApp({
     }
   };
 
-  // Temp HP hover breakdown items
   const tempHpBreakdown: Array<{ label: string; detail: string }> = [
     { label: "目前臨時生命", detail: `${token.tempHealth}` },
   ];
@@ -976,7 +1270,6 @@ export default function CharacterSheetApp({
     );
   }
 
-  // Player readonly revealed traits matching StatsTab 5-pill bar
   const showReadonlyAc = isReadOnly && isAcRevealed;
   const isRevealedSpeed = revealedInfo.includes("speed");
   const isRevealedSenses = revealedInfo.includes("senses");
@@ -1208,6 +1501,10 @@ export default function CharacterSheetApp({
   const nextProfBonus = getProficiencyBonus(Math.min(20, currentLevel + 1));
   const healthStatus = getHealthStatus(token.health, token.maxHealth);
   const isAsiLevel = [4, 8, 12, 16, 19].includes(currentLevel + 1);
+  const hasIncapacitatedCond = conditionImpacts.incapacitatedReasons.length > 0;
+  const acDangerNote = conditionImpacts.incomingAttackNotes.some(n => n.severity === "danger");
+  const acWarnNote = conditionImpacts.incomingAttackNotes.some(n => n.severity === "warn");
+  const acSafeNote = conditionImpacts.incomingAttackNotes.some(n => n.severity === "safe");
 
   return (
     <TokenProvider stateValue={stateValue} dispatchValue={dispatchValue}>
@@ -1272,7 +1569,7 @@ export default function CharacterSheetApp({
                   )}
                   {role === "GM" && syncGroupId && (
                     <span
-                      title="此角色已綁定同型群組，動作顯隱與公開情報將自動同步"
+                      title="已綁定同型群組"
                       className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-400/35 text-[9px] font-black shrink-0"
                     >
                       <Link2Icon className="size-2.5" />
@@ -1280,23 +1577,34 @@ export default function CharacterSheetApp({
                   )}
                 </div>
 
+                {/* Clean Level & Proficiency Row */}
                 <div className="flex items-center gap-1.5 text-xs font-bold text-mirage-500 dark:text-mirage-400">
                   <span>Lv</span>
                   <HeaderNumericInput
                     isReadOnly={isReadOnly}
                     value={token.level}
                     onSave={(val: number) => updateTokenData(LEVEL_METADATA_ID, val)}
-                    className="w-9 h-5 text-center text-xs font-bold bg-mirage-100 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-mirage-300"
+                    className="w-8 h-5 text-center text-xs font-bold bg-mirage-100 dark:bg-mirage-950 rounded-full border-none p-0 focus:ring-1 focus:ring-mirage-300"
                   />
-
-                  <span className="ml-0.5 text-primary dark:text-primary-dark whitespace-nowrap">
+                  <span className="text-primary dark:text-primary-dark whitespace-nowrap">
                     熟練 +{profBonus}
                   </span>
                 </div>
               </div>
             </div>
 
+            {/* Clean Top Action Bar */}
             <div className="flex items-center gap-1 shrink-0">
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => openGlossaryModal()}
+                className="h-7 w-7 rounded-full shadow-sm bg-white dark:bg-mirage-900 text-[#bb99ff] border border-mirage-200 dark:border-mirage-800 hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors"
+                title={role === "GM" ? "關鍵詞庫管理" : "查閱規則關鍵詞庫"}
+              >
+                <BookOpenIcon className="size-3.5" />
+              </Button>
+
               {!isReadOnly && (
                 <FloatingHoverCard
                   cardWidth={195}
@@ -1318,9 +1626,14 @@ export default function CharacterSheetApp({
                           </span>
                         </div>
                       )}
-                      {passiveTotals.advantageTargets.initiative && (
+                      {initiativeRollMode === "ADVANTAGE" && (
                         <div className="text-[11px] font-black text-emerald-400 pt-0.5">
                           先攻檢定具有優勢
+                        </div>
+                      )}
+                      {initiativeRollMode === "DISADVANTAGE" && (
+                        <div className="text-[11px] font-black text-rose-400 pt-0.5">
+                          先攻檢定具有劣勢
                         </div>
                       )}
                     </div>
@@ -1335,7 +1648,7 @@ export default function CharacterSheetApp({
                         initiativeTotal,
                         "先攻檢定",
                         tokenId,
-                        passiveTotals.advantageTargets.initiative ? "ADVANTAGE" : null,
+                        initiativeRollMode,
                         name
                       );
                     }}
@@ -1352,8 +1665,11 @@ export default function CharacterSheetApp({
                     >
                       {formatModifier(initiativeTotal)}
                     </span>
-                    {passiveTotals.advantageTargets.initiative && (
+                    {initiativeRollMode === "ADVANTAGE" && (
                       <span className="text-[10px] font-black text-emerald-400">優</span>
+                    )}
+                    {initiativeRollMode === "DISADVANTAGE" && (
+                      <span className="text-[10px] font-black text-rose-400">劣</span>
                     )}
                   </Button>
                 </FloatingHoverCard>
@@ -1424,7 +1740,7 @@ export default function CharacterSheetApp({
                     playClickSound();
                     onClose();
                   }}
-                  className="h-7 px-3 rounded-full font-bold text-xs shadow-sm bg-mirage-100 dark:bg-mirage-800 text-mirage-700 dark:text-mirage-300 border border-mirage-200 dark:border-mirage-700"
+                  className="h-7 px-2.5 rounded-full font-bold text-xs shadow-sm bg-mirage-100 dark:bg-mirage-800 text-mirage-700 dark:text-mirage-300 border border-mirage-200 dark:border-mirage-700"
                 >
                   返回
                 </Button>
@@ -1458,6 +1774,7 @@ export default function CharacterSheetApp({
             </div>
           </div>
 
+          {/* HP / Temp HP / AC Cards */}
           <div
             className={cn(
               "grid gap-2",
@@ -1472,14 +1789,105 @@ export default function CharacterSheetApp({
                   : "bg-red-50/70 dark:bg-red-950/30 border-red-100 dark:border-red-900/50"
               )}
             >
-              <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5 inline-flex items-center gap-1">
-                <span>生命值 HP</span>
-                {healthStatus.isBloodied && (
-                  <span className="px-1.5 rounded-full bg-red-500/20 text-red-600 dark:text-red-300 text-[9px] font-black animate-pulse">
-                    流血
-                  </span>
-                )}
-              </span>
+              {isReadOnly ? (
+                <span className="text-[10px] font-bold text-red-500 dark:text-red-400 mb-0.5 inline-flex items-center gap-1">
+                  <span>生命值 HP</span>
+                  {healthStatus.isBloodied && (
+                    <span className="px-1.5 rounded-full bg-red-500/20 text-red-600 dark:text-red-300 text-[9px] font-black animate-pulse">
+                      流血
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <Popover
+                  open={hpPopoverOpen}
+                  onOpenChange={(open) => {
+                    setHpPopoverOpen(open);
+                    if (open) {
+                      playClickSound();
+                      setHpDeltaInput("");
+                      setHpHalfDamage(false);
+                    }
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      title="點擊開啟快速傷害與治療計算"
+                      className="text-[10px] font-bold text-red-500 dark:text-red-400 hover:text-red-600 dark:hover:text-red-300 mb-0.5 inline-flex items-center gap-1 px-1.5 rounded-full hover:bg-red-500/10 transition-colors outline-none cursor-pointer"
+                    >
+                      <span>生命值 HP</span>
+                      {healthStatus.isBloodied && (
+                        <span className="px-1.5 rounded-full bg-red-500/20 text-red-600 dark:text-red-300 text-[9px] font-black animate-pulse">
+                          流血
+                        </span>
+                      )}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    sideOffset={8}
+                    className="z-[9999] w-60 p-3 rounded-3xl bg-white dark:bg-[#232739] border border-mirage-200 dark:border-white/15 shadow-2xl flex flex-col gap-2.5"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoFocus
+                        value={hpDeltaInput}
+                        onChange={(e) => {
+                          if (/^\d*$/.test(e.target.value)) setHpDeltaInput(e.target.value);
+                        }}
+                        placeholder="輸入數值..."
+                        className="flex-1 min-w-0 h-9 rounded-full bg-mirage-100 dark:bg-mirage-950 border border-mirage-200 dark:border-white/15 px-3 text-center text-sm font-black outline-none focus:border-[#bb99ff]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setHpHalfDamage((prev) => !prev);
+                        }}
+                        title="抗性或豁免成功時，傷害自動減半並向下取整"
+                        className={cn(
+                          "h-9 px-2.5 rounded-full text-[11px] font-black border transition-colors outline-none shrink-0",
+                          hpHalfDamage
+                            ? "bg-amber-500/20 border-amber-400 text-amber-500 dark:text-amber-300"
+                            : "bg-mirage-100 dark:bg-mirage-950 border-transparent text-mirage-400 hover:text-mirage-900 dark:hover:text-white"
+                        )}
+                      >
+                        半傷
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={parsedHpDelta <= 0}
+                        onClick={() => handleApplyHpCalc("damage")}
+                        className="h-8 rounded-full bg-rose-500/20 hover:bg-rose-500/35 text-rose-600 dark:text-rose-300 border border-rose-400/45 text-xs font-black disabled:opacity-35 transition-colors outline-none"
+                      >
+                        {hpHalfDamage && parsedHpDelta > 0 ? `扣 ${previewDamageVal}` : "傷害"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={parsedHpDelta <= 0}
+                        onClick={() => handleApplyHpCalc("heal")}
+                        className="h-8 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-600 dark:text-emerald-300 border border-emerald-400/45 text-xs font-black disabled:opacity-35 transition-colors outline-none"
+                      >
+                        治療
+                      </button>
+                      <button
+                        type="button"
+                        disabled={parsedHpDelta <= 0}
+                        onClick={() => handleApplyHpCalc("temp")}
+                        className="h-8 rounded-full bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-600 dark:text-cyan-300 border border-cyan-400/45 text-xs font-black disabled:opacity-35 transition-colors outline-none"
+                      >
+                        臨時
+                      </button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
               <div className="flex items-center gap-1 w-full justify-center">
                 {isReadOnly ? (
                   <span
@@ -1502,11 +1910,11 @@ export default function CharacterSheetApp({
                   </span>
                 ) : (
                   <>
-                    <HeaderNumericInput
+                    <HpMathInput
                       isReadOnly={isReadOnly}
                       value={token.health}
-                      onSave={(val: number) => updateTokenData(HEALTH_METADATA_ID, val)}
-                      className="w-9 h-6 text-center text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300"
+                      onCommit={handleHpMathCommit}
+                      className="w-10 h-6 text-xs font-bold bg-white dark:bg-mirage-950 rounded-full border-none shadow-sm p-0 focus:ring-1 focus:ring-red-300"
                     />
                     <span className="text-[10px] font-bold text-red-300">/</span>
                     <HeaderNumericInput
@@ -1563,7 +1971,7 @@ export default function CharacterSheetApp({
             {(!isReadOnly || showReadonlyAc) && (
               <FloatingHoverCard
                 className="w-full block"
-                cardWidth={215}
+                cardWidth={230}
                 content={
                   <div className="flex flex-col gap-1">
                     <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 mb-0.5 flex items-center justify-between">
@@ -1585,6 +1993,28 @@ export default function CharacterSheetApp({
                         </div>
                       ))
                     )}
+
+                    {conditionImpacts.incomingAttackNotes.length > 0 && (
+                      <div className="pt-1.5 mt-0.5 border-t border-white/10 flex flex-col gap-1">
+                        <span className="text-[10px] font-black text-amber-300">目前受擊狀態影響</span>
+                        {conditionImpacts.incomingAttackNotes.map((note, nIdx) => (
+                          <div
+                            key={nIdx}
+                            className={cn(
+                              "text-[11px] font-bold leading-snug",
+                              note.severity === "danger"
+                                ? "text-rose-300"
+                                : note.severity === "warn"
+                                ? "text-amber-200"
+                                : "text-cyan-300"
+                            )}
+                          >
+                            {note.label}：{note.detail}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {isGmReadonlyMode && (
                       <div className="pt-1 mt-0.5 border-t border-white/10 text-[10px] font-bold text-amber-300">
                         {isAcRevealed
@@ -1602,18 +2032,38 @@ export default function CharacterSheetApp({
                     handleToggleAcReveal();
                   }}
                   className={cn(
-                    "w-full flex flex-col items-center border rounded-2xl py-1 px-2 transition-colors",
+                    "relative w-full flex flex-col items-center border rounded-2xl py-1 px-2 transition-colors",
                     isGmReadonlyMode && "cursor-pointer",
                     isGmReadonlyMode && !isAcRevealed
                       ? "bg-mirage-100/70 dark:bg-mirage-950/70 border-mirage-200 dark:border-mirage-800 opacity-65 hover:opacity-95"
+                      : acDangerNote
+                      ? "bg-rose-50/70 dark:bg-rose-950/35 border-rose-400/70"
+                      : acWarnNote
+                      ? "bg-blue-50/70 dark:bg-blue-950/35 border-amber-400/65"
+                      : acSafeNote
+                      ? "bg-blue-50/70 dark:bg-blue-950/35 border-cyan-400/65"
                       : "bg-blue-50/70 dark:bg-blue-950/30 border-blue-100 dark:border-blue-900/50"
                   )}
                 >
+                  {(acDangerNote || acWarnNote || acSafeNote) && (
+                    <span
+                      className={cn(
+                        "absolute top-1.5 right-1.5 w-2 h-2 rounded-full",
+                        acDangerNote
+                          ? "bg-rose-500 animate-pulse"
+                          : acWarnNote
+                          ? "bg-amber-400"
+                          : "bg-cyan-400"
+                      )}
+                    />
+                  )}
                   <span
                     className={cn(
                       "text-[10px] font-bold mb-0.5",
                       isGmReadonlyMode && !isAcRevealed
                         ? "text-mirage-400"
+                        : acDangerNote
+                        ? "text-rose-500 dark:text-rose-300"
                         : "text-blue-600 dark:text-blue-300"
                     )}
                   >
@@ -1648,6 +2098,41 @@ export default function CharacterSheetApp({
             )}
           </div>
 
+          {/* Active Transformation Form Banner */}
+          {activeForm && (() => {
+            const fTheme = getFormVisualTheme(activeForm.formTheme);
+            return (
+              <div
+                className={cn(
+                  "mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-full border shadow-sm animate-in fade-in",
+                  fTheme.banner
+                )}
+              >
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <MorphIcon className={cn("size-3.5 shrink-0", fTheme.iconText)} />
+                  <span className={cn("text-xs font-black truncate", fTheme.bannerText)}>
+                    型態：{activeForm.formName || activeFormActionName}
+                  </span>
+                  {activeForm.speedNote && (
+                    <span className="text-[10.5px] font-bold text-mirage-500 dark:text-mirage-300 truncate hidden sm:inline">
+                      ・{activeForm.speedNote}
+                    </span>
+                  )}
+                </div>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={handleExitActiveFormFromHeader}
+                    className="px-2.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10 hover:bg-rose-500 hover:text-white text-[10.5px] font-black shrink-0 outline-none transition-colors"
+                  >
+                    解除
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Concentration Bar */}
           {concentratingSpell && (
             <div className="mt-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/45 animate-in fade-in">
               <button
@@ -1660,12 +2145,17 @@ export default function CharacterSheetApp({
                 className="flex items-center gap-1.5 min-w-0 flex-1 text-left outline-none"
               >
                 <ConcentrationIcon className="size-3.5 text-emerald-400 shrink-0 animate-pulse" />
-                <span className="text-xs font-black text-emerald-300 truncate">
+                <span className="text-xs font-black text-emerald-600 dark:text-emerald-300 truncate">
                   專注：{concentratingSpell.name}
                   {concentratingSpell.activeCastLevel
                     ? `・${concentratingSpell.activeCastLevel}環`
                     : ""}
                 </span>
+                {hasIncapacitatedCond && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[9.5px] font-black shrink-0 animate-pulse">
+                    失能應中斷
+                  </span>
+                )}
               </button>
               <div className="flex items-center gap-1 shrink-0">
                 <button
@@ -1675,10 +2165,12 @@ export default function CharacterSheetApp({
                     setConcDamageInput("");
                     setConcModalOpen(true);
                   }}
-                  className="px-2.5 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 text-[11px] font-black outline-none"
+                  className="px-2.5 py-0.5 rounded-full bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-700 dark:text-emerald-200 text-[11px] font-black outline-none"
                 >
                   檢定 {formatModifier(concConSave)}
+                  {conditionImpacts.hasBless ? " +1d4" : ""}
                 </button>
+
                 {!isReadOnly && (
                   <button
                     type="button"
@@ -1692,12 +2184,49 @@ export default function CharacterSheetApp({
               </div>
             </div>
           )}
+
+          {/* Synced Status Strip from Initiative/Status Tracker (Zero footprint when empty) */}
+          {linkedStatuses.length > 0 && (
+            <div className="mt-2 flex items-center gap-1.5 flex-wrap animate-in fade-in">
+              {linkedStatuses.map(st => {
+                const durText = formatLinkedStatusDuration(st);
+                return (
+                  <FloatingHoverCard
+                    key={st.name}
+                    cardWidth={230}
+                    content={
+                      <div className="flex flex-col gap-1">
+                        <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between gap-2">
+                          <span>{st.name}</span>
+                          {durText && <span className="font-mono text-[10.5px] text-sky-300">{durText}</span>}
+                        </div>
+                        <div className="text-[11px] text-gray-200 leading-relaxed">
+                          {st.description || "由戰場狀態控制台同步的作用中狀態。"}
+                        </div>
+                      </div>
+                    }
+                  >
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-black cursor-default",
+                        getLinkedStatusPillClass(st.tone, st.name)
+                      )}
+                    >
+                      <span>{st.name}</span>
+                      {durText && (
+                        <span className="font-mono text-[9.5px] opacity-80">{durText}</span>
+                      )}
+                    </span>
+                  </FloatingHoverCard>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Main Content: Streamlined Player Readonly Intel View, or Full 5-Tab Sheet */}
+        {/* Main Content */}
         {isReadOnly ? (
           <div className="w-full flex flex-col mt-3 px-3 gap-2.5">
-            {/* Inviting Lore & Artwork Entry Card for Players */}
             {hasRichProfile && (
               <button
                 type="button"
@@ -1733,7 +2262,6 @@ export default function CharacterSheetApp({
               </button>
             )}
 
-            {/* Revealed Traits Bar matching StatsTab 5-pill design */}
             {revealedReadonlyPills.length > 0 && (
               <div
                 style={{
@@ -1882,7 +2410,7 @@ export default function CharacterSheetApp({
           </Tabs>
         )}
 
-        {/* Full-artwork lightbox with visual-novel lore box and full-page DM editor */}
+        {/* Full-artwork lightbox */}
         <LightboxOverlay
           open={isPreviewOpen}
           src={imageUrl || null}
@@ -1917,7 +2445,6 @@ export default function CharacterSheetApp({
           customBody={
             role === "GM" && isEditingPortrait ? (
               <div className="flex-1 min-h-0 flex flex-col bg-[#1a1e2e] text-white p-4 gap-3.5 overflow-hidden">
-                {/* Image Management Row (OBR Asset Picker Only) */}
                 <div className="shrink-0 flex flex-col gap-2.5 p-3.5 rounded-2xl bg-[#23283d] border border-white/10">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex flex-col">
@@ -2005,7 +2532,6 @@ export default function CharacterSheetApp({
                   )}
                 </div>
 
-                {/* Full-height Lore Text Editor */}
                 <div className="flex-1 min-h-0 flex flex-col gap-1.5">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-xs font-black text-gray-200">
@@ -2018,12 +2544,11 @@ export default function CharacterSheetApp({
                   <textarea
                     value={loreDraft}
                     onChange={(e) => setLoreDraft(e.target.value)}
-                    placeholder="輸入角色的外觀描寫、背景故事或傳聞，玩家點擊頭像後將於畫面下方呈現..."
+                    placeholder="輸入角色的外觀描寫、背景故事或傳聞..."
                     className="flex-1 min-h-0 w-full rounded-2xl bg-[#23283d] border border-white/15 p-3.5 text-sm text-gray-100 outline-none resize-none focus:border-[#bb99ff] leading-relaxed editor-scrollbar select-text"
                   />
                 </div>
 
-                {/* Bottom Action Row */}
                 <div className="shrink-0 flex items-center justify-between gap-2 pt-1 border-t border-white/10">
                   {syncGroupId ? (
                     <label className="flex items-center gap-2 text-xs font-bold text-violet-300 cursor-pointer">
@@ -2039,7 +2564,10 @@ export default function CharacterSheetApp({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsEditingPortrait(false)}
+                      onClick={() => {
+                        playClickSound();
+                        setIsEditingPortrait(false);
+                      }}
                       className="h-9 px-4 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-gray-300 outline-none"
                     >
                       取消
@@ -2059,11 +2587,14 @@ export default function CharacterSheetApp({
           }
         />
 
-        {/* 2024 Guided Level-Up Modal */}
+        {/* Guided Level-Up Modal */}
         {levelUpOpen && (
           <div
-            onClick={() => setLevelUpOpen(false)}
-            className="fixed inset-0 z-[190] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+            onClick={() => {
+              playClickSound();
+              setLevelUpOpen(false);
+            }}
+            className="fixed inset-0 z-[190] flex items-center justify-center bg-mirage-950/75 p-4 animate-in fade-in duration-150"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2078,7 +2609,10 @@ export default function CharacterSheetApp({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setLevelUpOpen(false)}
+                  onClick={() => {
+                    playClickSound();
+                    setLevelUpOpen(false);
+                  }}
                   className="text-mirage-400 hover:text-white outline-none"
                 >
                   <Cross2Icon className="size-4" />
@@ -2110,20 +2644,32 @@ export default function CharacterSheetApp({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    playClickSound();
-                    rollDice(`1${levelUpDie}`, conMod, "升級生命值", tokenId, null, name);
-                  }}
-                  className="w-full h-9 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-500 dark:text-emerald-300 border border-emerald-400/35 text-xs font-black flex items-center justify-center gap-1.5 transition-colors outline-none"
-                >
-                  <DiceD20Icon className="size-3.5" />
-                  <span>擲 1{levelUpDie}{formatModifier(conMod)} 生命骰</span>
-                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      rollDice(`1${levelUpDie}`, conMod, "升級生命值", tokenId, null, name);
+                    }}
+                    className="h-9 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-600 dark:text-emerald-300 border border-emerald-400/35 text-xs font-black flex items-center justify-center gap-1 transition-colors outline-none"
+                  >
+                    <DiceD20Icon className="size-3.5" />
+                    <span>擲 1{levelUpDie}{formatModifier(conMod)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setLevelUpHpGainInput(String(fixedLevelUpGain));
+                    }}
+                    className="h-9 rounded-full bg-sky-500/20 hover:bg-sky-500/30 text-sky-600 dark:text-sky-300 border border-sky-400/35 text-xs font-black flex items-center justify-center transition-colors outline-none"
+                  >
+                    套用均值 +{fixedLevelUpGain}
+                  </button>
+                </div>
 
                 <div className="flex items-center justify-between bg-white dark:bg-mirage-950 rounded-full px-3.5 h-9 border border-mirage-200 dark:border-mirage-800 focus-within:border-[#bb99ff] transition-colors">
-                  <span className="text-xs font-bold text-mirage-500 shrink-0">本次生命上限增加</span>
+                  <span className="text-xs font-bold text-mirage-500 shrink-0">生命上限增加</span>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -2172,7 +2718,10 @@ export default function CharacterSheetApp({
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setLevelUpOpen(false)}
+                  onClick={() => {
+                    playClickSound();
+                    setLevelUpOpen(false);
+                  }}
                   className="h-9 px-4 rounded-full text-xs font-bold text-mirage-400 hover:text-mirage-900 dark:hover:text-white hover:bg-mirage-100 dark:hover:bg-mirage-800 transition-colors outline-none"
                 >
                   取消
@@ -2198,8 +2747,11 @@ export default function CharacterSheetApp({
         {/* Concentration Constitution Save Modal */}
         {concModalOpen && concentratingSpell && (
           <div
-            onClick={() => setConcModalOpen(false)}
-            className="fixed inset-0 z-[180] flex items-center justify-center bg-mirage-950/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+            onClick={() => {
+              playClickSound();
+              setConcModalOpen(false);
+            }}
+            className="fixed inset-0 z-[180] flex items-center justify-center bg-mirage-950/75 p-4 animate-in fade-in duration-150"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2212,7 +2764,10 @@ export default function CharacterSheetApp({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setConcModalOpen(false)}
+                  onClick={() => {
+                    playClickSound();
+                    setConcModalOpen(false);
+                  }}
                   className="text-mirage-400 hover:text-white outline-none"
                 >
                   <Cross2Icon className="size-4" />
@@ -2246,6 +2801,7 @@ export default function CharacterSheetApp({
                   className="w-full h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all outline-none shadow-sm"
                 >
                   擲體質豁免 {formatModifier(concConSave)}
+                  {conditionImpacts.hasBless ? "（祝福 +1d4）" : ""}
                 </button>
                 {!isReadOnly && (
                   <button

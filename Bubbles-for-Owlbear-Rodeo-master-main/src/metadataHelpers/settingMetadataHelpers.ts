@@ -5,6 +5,7 @@ import {
   AUTO_CONC_PROMPT_METADATA_ID,
   AUTO_SPELLBOOK_REST_METADATA_ID,
   BAR_AT_TOP_METADATA_ID,
+  IGNORE_ENCUMBRANCE_METADATA_ID,
   LEVELING_MODE_METADATA_ID,
   NAME_TAGS_METADATA_ID,
   OFFSET_METADATA_ID,
@@ -78,6 +79,7 @@ export interface CampaignSettings {
   requirePlayerClaim: boolean;
   autoConcPrompt: boolean;
   autoSpellbookRest: boolean;
+  ignoreEncumbrance: boolean;
 }
 
 export const DEFAULT_CAMPAIGN_SETTINGS: CampaignSettings = {
@@ -87,6 +89,7 @@ export const DEFAULT_CAMPAIGN_SETTINGS: CampaignSettings = {
   requirePlayerClaim: true,
   autoConcPrompt: true,
   autoSpellbookRest: true,
+  ignoreEncumbrance: false,
 };
 
 export function parseCampaignSettings(metadata: unknown): CampaignSettings {
@@ -102,5 +105,6 @@ export function parseCampaignSettings(metadata: unknown): CampaignSettings {
     requirePlayerClaim: readBooleanFromObject(metadata, REQUIRE_PLAYER_CLAIM_METADATA_ID, true),
     autoConcPrompt: readBooleanFromObject(metadata, AUTO_CONC_PROMPT_METADATA_ID, true),
     autoSpellbookRest: readBooleanFromObject(metadata, AUTO_SPELLBOOK_REST_METADATA_ID, true),
+    ignoreEncumbrance: readBooleanFromObject(metadata, IGNORE_ENCUMBRANCE_METADATA_ID, false),
   };
 }
