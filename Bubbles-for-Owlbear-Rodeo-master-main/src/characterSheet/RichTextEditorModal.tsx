@@ -31,12 +31,29 @@ export async function openRichTextEditorModal(options: {
   const initKey = `obr_rt_init_${sessionId}`;
   const resultKey = `obr_rt_res_${sessionId}`;
 
+  // Prune any orphaned rich-text session keys older than 30 minutes
   try {
+    const now = Date.now();
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k || (!k.startsWith("obr_rt_init_") && !k.startsWith("obr_rt_res_"))) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      try {
+        const p = JSON.parse(raw);
+        if (typeof p?.ts === "number" && now - p.ts > 30 * 60 * 1000) {
+          localStorage.removeItem(k);
+        }
+      } catch {
+        localStorage.removeItem(k);
+      }
+    }
     localStorage.setItem(
       initKey,
       JSON.stringify({
         title: options.title,
-        initialValue: options.initialValue || ""
+        initialValue: options.initialValue || "",
+        ts: now
       })
     );
   } catch {
@@ -45,10 +62,15 @@ export async function openRichTextEditorModal(options: {
 
   let finished = false;
   let channel: BroadcastChannel | null = null;
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
 
   const cleanup = () => {
     if (finished) return;
     finished = true;
+    if (safetyTimer) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
     try {
       channel?.close();
     } catch {
@@ -62,6 +84,7 @@ export async function openRichTextEditorModal(options: {
       // Ignore cleanup error
     }
   };
+  safetyTimer = setTimeout(cleanup, 15 * 60 * 1000);
 
   const applyValue = (val: string) => {
     if (finished) return;

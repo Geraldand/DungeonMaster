@@ -1,6 +1,6 @@
 import Token from "../metadataHelpers/TokenType";
 import "../index.css";
-import OBR, { Image } from "@owlbear-rodeo/sdk"; // 新增 OBR
+import { Image } from "@owlbear-rodeo/sdk";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -24,7 +24,7 @@ import {
   handleTokenClicked,
 } from "./helpers";
 import { cn } from "@/lib/utils";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import {
   getNewStatValue,
   InputName,
@@ -386,7 +386,7 @@ function AccessButton({
                 : "Hide Stats from players"
             }
             onClick={() =>
-              handleHiddenUpdate(token.item.id, token.hideStats, setTokens)
+              handleHiddenUpdate(token.item.id, Boolean(token.hideStats), setTokens)
             }
           >
             {token.hideStats ? (
@@ -471,7 +471,7 @@ async function handleHiddenUpdate(
     }
     return [...prevTokens];
   });
-  writeTokenValueToItem(itemId, name, value);
+  writeTokenValueToItem([itemId], name, value);
 }
 
 function handleStatUpdate(
@@ -492,7 +492,7 @@ function handleStatUpdate(
     }
     return [...prevTokens];
   });
-  writeTokenValueToItem(itemId, name, value);
+  writeTokenValueToItem([itemId], name, value);
 }
 
 function StatInput({

@@ -11,7 +11,7 @@ export default defineConfig({
     cors: true,
     headers: {
       "Access-Control-Allow-Origin": "*",
-    }
+    },
   },
   build: {
     rollupOptions: {
@@ -21,10 +21,26 @@ export default defineConfig({
         action: resolve(__dirname, "src/action/action.html"),
         settings: resolve(__dirname, "src/settings/settings.html"),
       },
+      output: {
+        manualChunks(id) {
+          if (id.includes("@radix-ui/")) {
+            return "vendor-radix";
+          }
+          if (id.includes("lucide-react") || id.includes("react-icons")) {
+            return "vendor-icons";
+          }
+          if (id.includes("@owlbear-rodeo/sdk")) {
+            return "vendor-obr";
+          }
+          if (id.includes("node_modules/react")) {
+            return "vendor-react";
+          }
+        },
+      },
     },
   },
   // 將 base 改為相對路徑 './'，無論是 localhost、Netlify 還是 GitHub Pages 都不會出錯
-  base: './', 
+  base: "./",
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

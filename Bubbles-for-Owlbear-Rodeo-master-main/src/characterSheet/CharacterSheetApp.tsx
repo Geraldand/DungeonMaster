@@ -1,6 +1,6 @@
 // File: src/characterSheet/CharacterSheetApp.tsx
 import { rollDice, setActiveRollContext } from "./diceLink";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, lazy, Suspense } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { parseItems } from "@/metadataHelpers/itemMetadataHelpers";
 import Token, {
@@ -38,10 +38,13 @@ import {
   getSaveBonus,
 } from "@/dndCalculations";
 import {
+  ABILITY_NAMES,
   CONDITIONS_2024,
   DAMAGE_TYPES,
+  SKILLS_INFO,
   XP_THRESHOLDS
 } from "@/constants/dndSettings";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -96,15 +99,16 @@ import {
   INITIATIVE_METADATA_ID,
   extractLinkedStatuses,
   formatLinkedStatusDuration,
+  formatStatusEffectsSummary,
   analyzeConditionImpacts
 } from "./SheetComponents";
 import { LightboxOverlay } from "./ImageCropper";
 import { TokenProvider } from "./TokenContext";
 import StatsTab from "./tabs/StatsTab";
 import ActionsTab from "./tabs/ActionsTab";
-import SpellsTab from "./tabs/SpellsTab";
-import InfoTab from "./tabs/InfoTab";
-import InventoryTab from "./tabs/InventoryTab";
+const SpellsTab = lazy(() => import("./tabs/SpellsTab"));
+const InfoTab = lazy(() => import("./tabs/InfoTab"));
+const InventoryTab = lazy(() => import("./tabs/InventoryTab"));
 
 const FIXED_HIT_DIE_AVG: Record<string, number> = {
   d6: 4,
@@ -328,6 +332,21 @@ export default function CharacterSheetApp({
   const [hpPopoverOpen, setHpPopoverOpen] = useState(false);
   const [hpDeltaInput, setHpDeltaInput] = useState<string>("");
   const [hpHalfDamage, setHpHalfDamage] = useState<boolean>(false);
+  const [quickStatusOpen, setQuickStatusOpen] = useState(false);
+  const [qsName, setQsName] = useState("");
+  const [qsDuration, setQsDuration] = useState(10);
+  const [qsUnit, setQsUnit] = useState<"round" | "minute" | "hour" | "permanent">("round");
+  const [qsTone, setQsTone] = useState<"buff" | "debuff" | "control">("buff");
+  const [qsRules, setQsRules] = useState<
+    Array<{
+      id: string;
+      kind: string;
+      subKey?: string;
+      flatBonus: number;
+      bonusDice: string;
+      rollMode: "none" | "advantage" | "disadvantage";
+    }>
+  >([]);
   const compendiumRef = useRef<Compendium>({ actions: {}, spells: {} });
   useEffect(() => {
     compendiumRef.current = compendium;
@@ -343,12 +362,128 @@ export default function CharacterSheetApp({
     window.setTimeout(() => setSheetToast((prev) => (prev === msg ? null : prev)), 2400);
   }, []);
 
+  const contextLinkedStatuses = token ? extractLinkedStatuses(token.item) : [];
+  const contextStatusesSig = JSON.stringify(contextLinkedStatuses);
+
   useEffect(() => {
-    setActiveRollContext(tokenId, name);
+    setActiveRollContext(tokenId, name, contextLinkedStatuses);
     return () => {
-      setActiveRollContext(undefined, undefined);
+      setActiveRollContext(undefined, undefined, []);
     };
-  }, [tokenId, name]);
+  }, [tokenId, name, contextStatusesSig]);
+
+  const handleQuickAddStatus = async () => {
+    const cleanName = qsName.trim();
+    if (!cleanName || role !== "GM") return;
+    playClickSound();
+    const rollEffects: Array<{
+      target: string;
+      flatBonus?: number;
+      bonusDice?: string;
+      rollMode?: "none" | "advantage" | "disadvantage";
+    }> = [];
+    let acMod = 0;
+    let speedMod = 0;
+    let tempHpGain = 0;
+
+    for (const rule of qsRules) {
+      if (rule.kind === "ac") {
+        acMod += Number(rule.flatBonus) || 0;
+        continue;
+      }
+      if (rule.kind === "speed") {
+        speedMod += Number(rule.flatBonus) || 0;
+        continue;
+      }
+      if (rule.kind === "temp_hp") {
+        tempHpGain = Math.max(tempHpGain, Math.max(0, Math.round(Number(rule.flatBonus) || 0)));
+        continue;
+      }
+      const target =
+        rule.kind === "specific_skill"
+          ? `skill_${rule.subKey || "perception"}`
+          : rule.kind === "specific_save"
+          ? `save_${rule.subKey || "dex"}`
+          : rule.kind === "specific_check"
+          ? `check_${rule.subKey || "str"}`
+          : rule.kind;
+      const flat = Number(rule.flatBonus) || 0;
+      const dice = (rule.bonusDice || "").trim();
+      const mode = rule.rollMode || "none";
+      if (flat !== 0 || dice !== "" || mode !== "none") {
+        rollEffects.push({
+          target,
+          ...(flat !== 0 ? { flatBonus: flat } : {}),
+          ...(dice ? { bonusDice: dice } : {}),
+          ...(mode !== "none" ? { rollMode: mode } : {}),
+        });
+      }
+    }
+
+    const effects: Record<string, any> = {};
+    if (rollEffects.length > 0) effects.rollEffects = rollEffects;
+    if (acMod !== 0) effects.acMod = acMod;
+    if (speedMod !== 0) effects.speedMod = speedMod;
+    if (tempHpGain > 0) effects.tempHp = tempHpGain;
+
+    const finalDuration =
+      qsUnit === "permanent"
+        ? -1
+        : qsUnit === "hour"
+        ? Math.max(1, Math.round(Number(qsDuration) || 1)) * 60
+        : Math.max(1, Math.round(Number(qsDuration) || 1));
+    const finalUnit = qsUnit === "permanent" ? "round" : qsUnit === "hour" ? "minute" : qsUnit;
+
+    await OBR.scene.items.updateItems([tokenId], (items) => {
+      for (const item of items) {
+        const prevInit = (item.metadata[INITIATIVE_METADATA_ID] as any) || {};
+        const prevList = Array.isArray(prevInit.statuses) ? [...prevInit.statuses] : [];
+        const nextEntry: Record<string, any> = {
+          name: cleanName,
+          duration: finalDuration,
+          unit: finalUnit,
+          tone: qsTone,
+          source: "DM 設定",
+          ...(Object.keys(effects).length > 0 ? { effects } : {}),
+        };
+        const idx = prevList.findIndex((s: any) => s && s.name === cleanName);
+        if (idx >= 0) prevList[idx] = nextEntry;
+        else prevList.push(nextEntry);
+        item.metadata[INITIATIVE_METADATA_ID] = { ...prevInit, statuses: prevList };
+
+        if (tempHpGain > 0) {
+          const metaKey = getPluginId("metadata");
+          const m = { ...((item.metadata[metaKey] as any) || {}) };
+          const curTemp = Number(m[TEMP_HEALTH_METADATA_ID]) || 0;
+          if (tempHpGain >= curTemp) {
+            m[TEMP_HEALTH_METADATA_ID] = tempHpGain;
+            m.tempHpSource = cleanName;
+            item.metadata[metaKey] = m;
+          }
+        }
+      }
+    });
+
+    setQsName("");
+    setQsRules([]);
+    setQuickStatusOpen(false);
+    showSheetToast(`已套用狀態「${cleanName}」`);
+  };
+
+  const handleRemoveLinkedStatus = async (statusName: string) => {
+    if (role !== "GM") return;
+    playClickSound();
+    await OBR.scene.items.updateItems([tokenId], (items) => {
+      for (const item of items) {
+        const prevInit = (item.metadata[INITIATIVE_METADATA_ID] as any) || {};
+        const prevList = Array.isArray(prevInit.statuses) ? prevInit.statuses : [];
+        item.metadata[INITIATIVE_METADATA_ID] = {
+          ...prevInit,
+          statuses: prevList.filter((s: any) => s && s.name !== statusName),
+        };
+      }
+    });
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -840,7 +975,8 @@ export default function CharacterSheetApp({
     token.actions || [],
     token.spells || [],
     exhaustionLevel,
-    activeConditions
+    activeConditions,
+    linkedStatuses
   );
   const {
     passiveTotals,
@@ -2185,41 +2321,339 @@ export default function CharacterSheetApp({
             </div>
           )}
 
-          {/* Synced Status Strip from Initiative/Status Tracker (Zero footprint when empty) */}
-          {linkedStatuses.length > 0 && (
-            <div className="mt-2 flex items-center gap-1.5 flex-wrap animate-in fade-in">
-              {linkedStatuses.map(st => {
-                const durText = formatLinkedStatusDuration(st);
-                return (
-                  <FloatingHoverCard
-                    key={st.name}
-                    cardWidth={230}
-                    content={
-                      <div className="flex flex-col gap-1">
-                        <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between gap-2">
-                          <span>{st.name}</span>
-                          {durText && <span className="font-mono text-[10.5px] text-sky-300">{durText}</span>}
+          {/* Synced Status Strip from Initiative/Shop/DM (Shows active timed buffs & mechanical effects) */}
+          {(linkedStatuses.length > 0 || role === "GM") && (
+            <div className="mt-2 flex flex-col gap-1.5 animate-in fade-in">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {linkedStatuses.map(st => {
+                  const durText = formatLinkedStatusDuration(st);
+                  const effTags = formatStatusEffectsSummary(st.effects, st.name);
+                  const shortTag = effTags[0] || "";
+                  return (
+                    <FloatingHoverCard
+                      key={st.name}
+                      cardWidth={240}
+                      content={
+                        <div className="flex flex-col gap-1.5">
+                          <div className="font-black text-[#bb99ff] border-b border-white/10 pb-1 flex items-center justify-between gap-2">
+                            <span>{st.name}</span>
+                            {durText && <span className="font-mono text-[10.5px] text-[#c4b5fd]">{durText}</span>}
+                          </div>
+                          {effTags.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {effTags.map((tg, i) => (
+                                <span
+                                  key={i}
+                                  className="px-1.5 py-0.5 rounded-md bg-[#bb99ff]/20 text-[#d8b4fe] text-[10px] font-black"
+                                >
+                                  {tg}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {st.source && (
+                            <div className="text-[10px] font-bold text-amber-300/90">
+                              來源：{st.source}
+                            </div>
+                          )}
+                          <div className="text-[11px] text-gray-200 leading-relaxed">
+                            {st.description || "作用中的限時狀態，擲骰時自動帶入對應加值。"}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-gray-200 leading-relaxed">
-                          {st.description || "由戰場狀態控制台同步的作用中狀態。"}
-                        </div>
-                      </div>
-                    }
-                  >
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-black cursor-default",
-                        getLinkedStatusPillClass(st.tone, st.name)
-                      )}
+                      }
                     >
-                      <span>{st.name}</span>
-                      {durText && (
-                        <span className="font-mono text-[9.5px] opacity-80">{durText}</span>
-                      )}
-                    </span>
-                  </FloatingHoverCard>
-                );
-              })}
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-black cursor-default",
+                          getLinkedStatusPillClass(st.tone, st.name)
+                        )}
+                      >
+                        <span>{st.name}</span>
+                        {shortTag && (
+                          <span className="text-[9.5px] opacity-90 font-bold">· {shortTag}</span>
+                        )}
+                        {durText && (
+                          <span className="font-mono text-[9.5px] opacity-80">{durText}</span>
+                        )}
+                        {role === "GM" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveLinkedStatus(st.name);
+                            }}
+                            title="移除狀態"
+                            className="ml-0.5 opacity-60 hover:opacity-100 hover:text-rose-400 outline-none"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    </FloatingHoverCard>
+                  );
+                })}
+
+                {role === "GM" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playClickSound();
+                      setQuickStatusOpen(prev => !prev);
+                    }}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full border border-dashed border-[#bb99ff]/45 text-[10px] font-black text-[#bb99ff] hover:bg-[#bb99ff]/15 transition-colors outline-none"
+                  >
+                    <span>{quickStatusOpen ? "收合" : "+ 限時狀態"}</span>
+                  </button>
+                )}
+              </div>
+
+              {role === "GM" && quickStatusOpen && (
+                <div className="p-2.5 rounded-2xl bg-mirage-100/90 dark:bg-[#222639] border border-[#bb99ff]/35 flex flex-col gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="狀態名稱（如：神祐、鼓舞）"
+                      value={qsName}
+                      onChange={e => setQsName(e.target.value)}
+                      className="flex-1 min-w-0 h-8 px-3 rounded-full bg-white dark:bg-[#191d2e] border border-mirage-200 dark:border-white/10 text-xs font-bold outline-none focus:border-[#bb99ff]"
+                    />
+                    {qsUnit !== "permanent" && (
+                      <input
+                        type="number"
+                        min={1}
+                        value={qsDuration}
+                        onChange={e => setQsDuration(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-12 h-8 text-center rounded-full bg-white dark:bg-[#191d2e] border border-mirage-200 dark:border-white/10 text-xs font-mono font-bold outline-none focus:border-[#bb99ff]"
+                      />
+                    )}
+                    <Select value={qsUnit} onValueChange={v => setQsUnit(v as any)}>
+                      <SelectTrigger className="w-[62px] h-8 rounded-full bg-white dark:bg-[#191d2e] border-mirage-200 dark:border-white/10 text-[11px] font-bold px-2.5">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl">
+                        <SelectItem value="round" className="rounded-xl text-xs font-bold">輪</SelectItem>
+                        <SelectItem value="minute" className="rounded-xl text-xs font-bold">分</SelectItem>
+                        <SelectItem value="hour" className="rounded-xl text-xs font-bold">時</SelectItem>
+                        <SelectItem value="permanent" className="rounded-xl text-xs font-bold">常駐</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select value={qsTone} onValueChange={v => setQsTone(v as any)}>
+                      <SelectTrigger className="w-[66px] h-8 rounded-full bg-white dark:bg-[#191d2e] border-mirage-200 dark:border-white/10 text-[11px] font-bold px-2.5">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl">
+                        <SelectItem value="buff" className="rounded-xl text-xs font-bold">增益</SelectItem>
+                        <SelectItem value="debuff" className="rounded-xl text-xs font-bold">減益</SelectItem>
+                        <SelectItem value="control" className="rounded-xl text-xs font-bold">控制</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Multi-effect rules matching Action passive modifier design */}
+                  {qsRules.length > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                      {qsRules.map((rule) => {
+                        const isStatOnly = rule.kind === "ac" || rule.kind === "speed" || rule.kind === "temp_hp";
+                        const isDamageOnly = rule.kind === "damage" || rule.kind === "melee_damage" || rule.kind === "ranged_damage";
+                        const needsSkillSub = rule.kind === "specific_skill";
+                        const needsAbilitySub = rule.kind === "specific_save" || rule.kind === "specific_check";
+                        const nextMode: "none" | "advantage" | "disadvantage" =
+                          rule.rollMode === "none" ? "advantage" : rule.rollMode === "advantage" ? "disadvantage" : "none";
+
+                        return (
+                          <div
+                            key={rule.id}
+                            className="p-2 rounded-2xl bg-white/70 dark:bg-[#191d2e] border border-mirage-200 dark:border-white/10 flex flex-col gap-1.5"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <div className="flex-1 min-w-0">
+                                <Select
+                                  value={rule.kind}
+                                  onValueChange={(val) => {
+                                    setQsRules(prev =>
+                                      prev.map(r =>
+                                        r.id === rule.id
+                                          ? {
+                                              ...r,
+                                              kind: val,
+                                              subKey:
+                                                val === "specific_skill"
+                                                  ? "perception"
+                                                  : val === "specific_save" || val === "specific_check"
+                                                  ? "dex"
+                                                  : undefined,
+                                            }
+                                          : r
+                                      )
+                                    );
+                                  }}
+                                >
+                                  <SelectTrigger className="h-7 w-full rounded-full bg-mirage-100/80 dark:bg-[#222639] border-none text-[11px] font-bold px-2.5">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl max-h-60">
+                                    <SelectItem value="all_d20" className="rounded-xl text-xs font-bold">全部檢定 (d20)</SelectItem>
+                                    <SelectItem value="all_attacks" className="rounded-xl text-xs font-bold">全部攻擊命中</SelectItem>
+                                    <SelectItem value="melee_attack" className="rounded-xl text-xs font-bold">近戰攻擊命中</SelectItem>
+                                    <SelectItem value="ranged_attack" className="rounded-xl text-xs font-bold">遠程攻擊命中</SelectItem>
+                                    <SelectItem value="spell_attack" className="rounded-xl text-xs font-bold">法術攻擊命中</SelectItem>
+                                    <SelectItem value="damage" className="rounded-xl text-xs font-bold">全部傷害</SelectItem>
+                                    <SelectItem value="melee_damage" className="rounded-xl text-xs font-bold">近戰傷害</SelectItem>
+                                    <SelectItem value="ranged_damage" className="rounded-xl text-xs font-bold">遠程傷害</SelectItem>
+                                    <SelectItem value="all_saves" className="rounded-xl text-xs font-bold">全部豁免</SelectItem>
+                                    <SelectItem value="specific_save" className="rounded-xl text-xs font-bold">指定屬性豁免</SelectItem>
+                                    <SelectItem value="specific_check" className="rounded-xl text-xs font-bold">指定屬性檢定</SelectItem>
+                                    <SelectItem value="all_skills" className="rounded-xl text-xs font-bold">全部技能檢定</SelectItem>
+                                    <SelectItem value="specific_skill" className="rounded-xl text-xs font-bold">指定技能檢定</SelectItem>
+                                    <SelectItem value="initiative" className="rounded-xl text-xs font-bold">先攻檢定</SelectItem>
+                                    <SelectItem value="ac" className="rounded-xl text-xs font-bold">AC 調整</SelectItem>
+                                    <SelectItem value="speed" className="rounded-xl text-xs font-bold">速度調整 (呎)</SelectItem>
+                                    <SelectItem value="temp_hp" className="rounded-xl text-xs font-bold">臨時生命 (HP)</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+
+                              <input
+                                type="number"
+                                placeholder={rule.kind === "speed" ? "呎" : "值"}
+                                value={rule.flatBonus || ""}
+                                onChange={(e) =>
+                                  setQsRules(prev =>
+                                    prev.map(r => (r.id === rule.id ? { ...r, flatBonus: Number(e.target.value) || 0 } : r))
+                                  )
+                                }
+                                className="w-12 h-7 text-center rounded-full bg-mirage-100/80 dark:bg-[#222639] text-xs font-mono font-bold outline-none focus:ring-1 focus:ring-[#bb99ff]"
+                              />
+
+                              {!isStatOnly && (
+                                <input
+                                  type="text"
+                                  placeholder="1d4"
+                                  value={rule.bonusDice}
+                                  onChange={(e) =>
+                                    setQsRules(prev =>
+                                      prev.map(r => (r.id === rule.id ? { ...r, bonusDice: e.target.value } : r))
+                                    )
+                                  }
+                                  className="w-14 h-7 text-center rounded-full bg-mirage-100/80 dark:bg-[#222639] text-[11px] font-mono font-bold outline-none focus:ring-1 focus:ring-[#bb99ff]"
+                                />
+                              )}
+
+                              {!isStatOnly && !isDamageOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playClickSound();
+                                    setQsRules(prev =>
+                                      prev.map(r => (r.id === rule.id ? { ...r, rollMode: nextMode } : r))
+                                    );
+                                  }}
+                                  title="切換優劣勢"
+                                  className={cn(
+                                    "w-7 h-7 rounded-full text-[11px] font-black shrink-0 transition-colors outline-none",
+                                    rule.rollMode === "advantage"
+                                      ? "bg-emerald-500/25 text-emerald-300 border border-emerald-400/45"
+                                      : rule.rollMode === "disadvantage"
+                                      ? "bg-rose-500/25 text-rose-300 border border-rose-400/45"
+                                      : "bg-mirage-100/80 dark:bg-[#222639] text-mirage-500 dark:text-gray-300"
+                                  )}
+                                >
+                                  {rule.rollMode === "advantage" ? "優" : rule.rollMode === "disadvantage" ? "劣" : "無"}
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playClickSound();
+                                  setQsRules(prev => prev.filter(r => r.id !== rule.id));
+                                }}
+                                aria-label="移除效果"
+                                className="p-1 text-mirage-400 hover:text-rose-400 outline-none shrink-0"
+                              >
+                                <TrashIcon className="size-3.5" />
+                              </button>
+                            </div>
+
+                            {needsSkillSub && (
+                              <Select
+                                value={rule.subKey || "perception"}
+                                onValueChange={(sk) =>
+                                  setQsRules(prev => prev.map(r => (r.id === rule.id ? { ...r, subKey: sk } : r)))
+                                }
+                              >
+                                <SelectTrigger className="h-7 w-full rounded-full bg-mirage-100/80 dark:bg-[#222639] border-none text-[11px] font-bold px-3">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl max-h-56">
+                                  {Object.entries(SKILLS_INFO).map(([skKey, info]) => (
+                                    <SelectItem key={skKey} value={skKey} className="rounded-xl text-xs font-bold">
+                                      {info.name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+
+                            {needsAbilitySub && (
+                              <Select
+                                value={rule.subKey || "dex"}
+                                onValueChange={(ab) =>
+                                  setQsRules(prev => prev.map(r => (r.id === rule.id ? { ...r, subKey: ab } : r)))
+                                }
+                              >
+                                <SelectTrigger className="h-7 w-full rounded-full bg-mirage-100/80 dark:bg-[#222639] border-none text-[11px] font-bold px-3">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent position="popper" sideOffset={4} className="z-[9999] rounded-2xl">
+                                  {Object.entries(ABILITY_NAMES).map(([abKey, abName]) => (
+                                    <SelectItem key={abKey} value={abKey} className="rounded-xl text-xs font-bold">
+                                      {abName}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClickSound();
+                        setQsRules(prev => [
+                          ...prev,
+                          {
+                            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+                            kind: "specific_skill",
+                            subKey: "perception",
+                            flatBonus: 1,
+                            bonusDice: "",
+                            rollMode: "none",
+                          },
+                        ]);
+                      }}
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full border border-dashed border-[#bb99ff]/45 text-[11px] font-bold text-[#bb99ff] hover:bg-[#bb99ff]/15 transition-colors outline-none"
+                    >
+                      <PlusIcon className="size-3" />
+                      <span>新增加成效果</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleQuickAddStatus}
+                      disabled={!qsName.trim()}
+                      className="h-7 px-3.5 rounded-full bg-[#bb99ff] text-slate-950 font-black text-[11px] disabled:opacity-40 outline-none"
+                    >
+                      套用
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2399,13 +2833,19 @@ export default function CharacterSheetApp({
               <ActionsTab />
             </TabsContent>
             <TabsContent value="spells" className="m-0">
-              <SpellsTab />
+              <Suspense fallback={<div className="py-8 text-center text-xs font-bold text-mirage-400">載入法術...</div>}>
+                <SpellsTab />
+              </Suspense>
             </TabsContent>
             <TabsContent value="inventory" className="m-0">
-              <InventoryTab />
+              <Suspense fallback={<div className="py-8 text-center text-xs font-bold text-mirage-400">載入背包...</div>}>
+                <InventoryTab />
+              </Suspense>
             </TabsContent>
             <TabsContent value="info" className="m-0">
-              <InfoTab />
+              <Suspense fallback={<div className="py-8 text-center text-xs font-bold text-mirage-400">載入紀錄...</div>}>
+                <InfoTab />
+              </Suspense>
             </TabsContent>
           </Tabs>
         )}

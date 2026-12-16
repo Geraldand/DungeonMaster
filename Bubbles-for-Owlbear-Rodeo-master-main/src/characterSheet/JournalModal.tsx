@@ -1,5 +1,5 @@
 // File: src/characterSheet/JournalModal.tsx
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import {
   Cross2Icon,
@@ -68,7 +68,7 @@ export default function JournalModal({
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [showLivePreview, setShowLivePreview] = useState(true);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
-  const [initialized, setInitialized] = useState(false);
+  const initializedRef = useRef(false);
 
   const [draft, setDraft] = useState<JournalEntry>(() => createBlankNote());
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
@@ -103,7 +103,7 @@ export default function JournalModal({
         const parsed = parseItems(items)[0];
         setToken(parsed);
 
-        if (!initialized) {
+        if (!initializedRef.current) {
           const cards = getMergedArray<JournalEntry>(
             parsed.item,
             getPluginId("journalCards"),
@@ -115,7 +115,7 @@ export default function JournalModal({
           if (target) {
             loadNoteIntoEditor(target);
           }
-          setInitialized(true);
+          initializedRef.current = true;
         }
       }
     };
@@ -132,7 +132,7 @@ export default function JournalModal({
       isMounted = false;
       unsub();
     };
-  }, [tokenId, initialCardId, initialized]);
+  }, [tokenId, initialCardId]);
 
   if (!token) {
     return (

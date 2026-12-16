@@ -185,7 +185,8 @@ export default function ActionsTab() {
     allActionTabActions,
     token.spells || [],
     Number(rawMetadata.exhaustion) || 0,
-    conditionImpacts.conditionIds
+    conditionImpacts.conditionIds,
+    linkedStatuses
   );
 
   // Filter hidden actions out for players

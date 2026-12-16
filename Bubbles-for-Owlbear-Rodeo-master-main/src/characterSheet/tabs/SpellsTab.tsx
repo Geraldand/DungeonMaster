@@ -937,7 +937,8 @@ export default function SpellsTab() {
     token.actions || [],
     unifiedSpells,
     exhaustionLevel,
-    conditionImpacts.conditionIds
+    conditionImpacts.conditionIds,
+    linkedStatuses
   );
   const { effectiveAbilities, passiveTotals } = effectiveStats;
 

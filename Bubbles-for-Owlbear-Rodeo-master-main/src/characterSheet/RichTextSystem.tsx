@@ -512,7 +512,7 @@ function GlossaryFloatingPopup({
                       playUiClick();
                       onJumpEntry(target);
                     }}
-                    className="text-sky-300 font-black no-underline hover:brightness-125 transition-all outline-none"
+                    className="text-[#bb99ff] font-black no-underline hover:brightness-125 transition-all outline-none"
                   >
                     {tk}
                   </button>
@@ -736,7 +736,7 @@ export function RichTextRenderer({
         "inline font-black no-underline transition-all outline-none cursor-pointer hover:brightness-125",
         explicit
           ? "text-[#8b5cf6] dark:text-[#c4b5fd]"
-          : "text-sky-600 dark:text-sky-300"
+          : "text-[#8b5cf6] dark:text-[#bb99ff]"
       )}
     >
       {displayText}
@@ -801,7 +801,7 @@ export function RichTextRenderer({
         return (
           <span
             key={`${keyPrefix}-bkm-${idx}`}
-            className="font-black text-sky-600 dark:text-sky-300"
+            className="font-black text-[#8b5cf6] dark:text-[#bb99ff]"
           >
             {part}
           </span>
@@ -1447,7 +1447,7 @@ export function RichTextCanvasEditor({
 
   useEffect(() => {
     if (!keywordBarOpen || keywordSearch.trim()) return;
-    let rafId: number;
+    let rafId: number | null = null;
     let lastTime = 0;
 
     const handleBlur = () => {
@@ -1455,7 +1455,20 @@ export function RichTextCanvasEditor({
     };
     window.addEventListener("blur", handleBlur);
 
+    const stopLoop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTime = 0;
+    };
+
     const step = (now: number) => {
+      const el = chipMarqueeRef.current;
+      if (!el || el.scrollWidth - el.clientWidth <= 2) {
+        stopLoop();
+        return;
+      }
       if (lastTime === 0) {
         lastTime = now;
         rafId = requestAnimationFrame(step);
@@ -1464,31 +1477,42 @@ export function RichTextCanvasEditor({
       const dt = Math.min(50, Math.max(0, now - lastTime));
       lastTime = now;
 
-      const el = chipMarqueeRef.current;
-      if (el) {
-        if (!isChipHoverRef.current) {
-          const maxScroll = el.scrollWidth - el.clientWidth;
-          if (maxScroll > 2) {
-            chipScrollPosRef.current += chipScrollDirRef.current * (dt * 0.022);
-            if (chipScrollPosRef.current >= maxScroll) {
-              chipScrollPosRef.current = maxScroll;
-              chipScrollDirRef.current = -1;
-            } else if (chipScrollPosRef.current <= 0) {
-              chipScrollPosRef.current = 0;
-              chipScrollDirRef.current = 1;
-            }
-            el.scrollLeft = chipScrollPosRef.current;
-          }
-        } else {
-          chipScrollPosRef.current = el.scrollLeft;
+      if (!isChipHoverRef.current) {
+        const maxScroll = el.scrollWidth - el.clientWidth;
+        chipScrollPosRef.current += chipScrollDirRef.current * (dt * 0.022);
+        if (chipScrollPosRef.current >= maxScroll) {
+          chipScrollPosRef.current = maxScroll;
+          chipScrollDirRef.current = -1;
+        } else if (chipScrollPosRef.current <= 0) {
+          chipScrollPosRef.current = 0;
+          chipScrollDirRef.current = 1;
         }
+        el.scrollLeft = chipScrollPosRef.current;
+      } else {
+        chipScrollPosRef.current = el.scrollLeft;
       }
       rafId = requestAnimationFrame(step);
     };
 
-    rafId = requestAnimationFrame(step);
+    const maybeStart = () => {
+      const el = chipMarqueeRef.current;
+      if (el && el.scrollWidth - el.clientWidth > 2) {
+        if (rafId === null) rafId = requestAnimationFrame(step);
+      } else {
+        stopLoop();
+      }
+    };
+
+    maybeStart();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && chipMarqueeRef.current) {
+      ro = new ResizeObserver(maybeStart);
+      ro.observe(chipMarqueeRef.current);
+    }
+
     return () => {
-      cancelAnimationFrame(rafId);
+      stopLoop();
+      ro?.disconnect();
       window.removeEventListener("blur", handleBlur);
     };
   }, [keywordBarOpen, keywordSearch, filteredChips.length]);
@@ -2018,14 +2042,14 @@ export function RichTextCanvasEditor({
             className={cn(
               "h-7 px-2.5 rounded-full text-[11px] font-black border flex items-center gap-1 transition-all outline-none",
               autoGlossary
-                ? "bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-400/40"
+                ? "bg-[#9c81d8]/20 text-[#7c3aed] dark:text-[#bb99ff] border-[#bb99ff]/45"
                 : "bg-mirage-100 dark:bg-mirage-950 text-mirage-400 border-mirage-200 dark:border-mirage-800"
             )}
           >
             <span
               className={cn(
                 "w-1.5 h-1.5 rounded-full shrink-0",
-                autoGlossary ? "bg-sky-400" : "bg-mirage-400"
+                autoGlossary ? "bg-[#bb99ff]" : "bg-mirage-400"
               )}
             />
             <span>{autoGlossary ? "自動詞庫" : "手動詞庫"}</span>
@@ -2078,7 +2102,7 @@ export function RichTextCanvasEditor({
                 onOpenGlossary();
               }}
               title="管理房間詞庫"
-              className="w-7 h-7 rounded-full bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 dark:text-sky-300 flex items-center justify-center transition-colors outline-none"
+              className="w-7 h-7 rounded-full bg-[#9c81d8]/20 hover:bg-[#9c81d8]/35 text-[#7c3aed] dark:text-[#bb99ff] flex items-center justify-center transition-colors outline-none"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="3" />

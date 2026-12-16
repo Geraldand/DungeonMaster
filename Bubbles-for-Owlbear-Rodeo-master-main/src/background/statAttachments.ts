@@ -1,4 +1,4 @@
-import OBR, { Image, Item, isImage, Text, Curve, Label, Shape } from "@owlbear-rodeo/sdk";
+import OBR, { Image, Item, isImage, Text, Curve, Label, Shape, Effect } from "@owlbear-rodeo/sdk";
 import { getPluginId } from "../getPluginId";
 import {
   FULL_BAR_HEIGHT,
@@ -7,6 +7,7 @@ import {
   createNameTag,
   createStatBubble,
   createShieldBubble,
+  createGrayscaleEffect,
   hpBackgroundId,
   hpFillId,
   hpTextId,
@@ -15,16 +16,29 @@ import {
   thpBackgroundId,
   thpTextId,
   getNameTagId,
+  grayscaleEffectId,
 } from "./compoundItemHelpers";
 import { getOriginAndBounds } from "./mathHelpers";
 import { getTokenStats } from "../metadataHelpers/itemMetadataHelpers";
-import { getMergedArray } from "../metadataHelpers/metadataHelpers";
+import {
+  getMergedArray,
+  writeChunkedMetadataValue,
+} from "../metadataHelpers/metadataHelpers";
 import { getName, NAME_METADATA_ID } from "@/metadataHelpers/nameHelpers";
 import { Settings } from "@/metadataHelpers/settingMetadataHelpers";
 import { CustomAction, CustomSpell, FormSwitchConfig } from "@/metadataHelpers/TokenType";
 import getGlobalSettings from "./getGlobalSettings";
 
 const SHOP_EVENT_CHANNEL = "com.yourname.character-sheet-extension/shop-events";
+const INITIATIVE_META_KEY = "com.pretty-initiative/metadata";
+
+const isValidCharacterImage = (item: Item): item is Image => {
+  if ((item.layer !== "CHARACTER" && item.layer !== "MOUNT") || !isImage(item)) return false;
+  if (Object.keys(item.metadata || {}).some((k) => k.startsWith("eu.armindo.embers"))) return false;
+  const url = (item.image?.url || "").toLowerCase();
+  if (url.includes(".webm") || url.includes(".mp4")) return false;
+  return true;
+};
 
 let itemsLast: Image[] = [];
 let settings: Settings = {
@@ -89,6 +103,17 @@ function computeEffectiveAcForItem(item: Image, baseAc: number): number {
     }
   }
 
+  // Include timed status AC modifiers from initiative/shop statuses
+  const initStatuses = (item.metadata?.[INITIATIVE_META_KEY] as any)?.statuses;
+  if (Array.isArray(initStatuses)) {
+    for (const st of initStatuses) {
+      const acMod = Number(st?.effects?.acMod);
+      if (Number.isFinite(acMod) && acMod !== 0) {
+        effectiveAC += acMod;
+      }
+    }
+  }
+
   return effectiveAC;
 }
 
@@ -114,15 +139,17 @@ export default async function startBackground() {
 }
 
 function stopCallbacks() {
+  if (itemChangeTimeout) {
+    clearTimeout(itemChangeTimeout);
+    itemChangeTimeout = null;
+  }
   cleanupFunctions.forEach(unsub => unsub());
   cleanupFunctions = [];
   callbacksStarted = false;
 }
 
 async function refreshAllHealthBars() {
-  const items: Image[] = await OBR.scene.items.getItems(
-    (item) => (item.layer === "CHARACTER" || item.layer === "MOUNT") && isImage(item),
-  );
+  const items: Image[] = await OBR.scene.items.getItems(isValidCharacterImage);
   itemsLast = items;
   const role = await OBR.player.getRole();
   const sceneDpi = await OBR.scene.grid.getDpi();
@@ -163,7 +190,7 @@ async function startCallbacks() {
       itemChangeTimeout = setTimeout(async () => {
         const imagesFromCallback: Image[] = [];
         for (const item of itemsFromCallback) {
-          if ((item.layer === "CHARACTER" || item.layer === "MOUNT") && isImage(item)) {
+          if (isValidCharacterImage(item)) {
             imagesFromCallback.push(item);
           }
         }
@@ -182,11 +209,12 @@ async function startCallbacks() {
       if (!data || !data.success) return;
 
       const myConnectionId = await OBR.player.getConnectionId();
-      if (data.targetConnectionId && data.targetConnectionId !== myConnectionId) return;
+      if (!data.targetConnectionId || data.targetConnectionId !== myConnectionId) return;
 
       if (data.type === "PURCHASE_RESPONSE" || data.type === "LOOT_RESPONSE" || data.type === "SELL_RESPONSE") {
         const tokenId = data.targetTokenId;
         if (!tokenId) return;
+        let grantedNotice = "";
 
         await OBR.scene.items.updateItems([tokenId], (items) => {
           if (items.length === 0) return;
@@ -235,6 +263,7 @@ async function startCallbacks() {
                   cost: incomingCost,
                   imageUrl: data.item.imageUrl || newInventory[existingIdx].imageUrl,
                   imageCrop: data.item.imageCrop || newInventory[existingIdx].imageCrop,
+                  imageLayout: data.item.imageLayout || newInventory[existingIdx].imageLayout,
                   quantity: newInventory[existingIdx].quantity + data.quantity,
                   addedAt: Date.now()
                 };
@@ -248,6 +277,43 @@ async function startCallbacks() {
                 };
                 newInventory.push(newItem);
               }
+            }
+
+            // Apply optional timed status / buff granted by shop purchase
+            const gs = data.type === "PURCHASE_RESPONSE" ? data.grantedStatus : undefined;
+            if (gs && typeof gs.name === "string" && gs.name.trim()) {
+              const statusName = gs.name.trim();
+              const prevInitMeta = ((item.metadata[INITIATIVE_META_KEY] as any) || {});
+              const prevStatuses = Array.isArray(prevInitMeta.statuses) ? [...prevInitMeta.statuses] : [];
+              const nextStatusEntry: Record<string, any> = {
+                name: statusName,
+                duration: Math.max(1, Math.round(Number(gs.duration) || 1)),
+                unit: gs.unit === "minute" ? "minute" : "round",
+                tone: gs.tone === "debuff" ? "debuff" : "buff",
+                ...(gs.description ? { description: String(gs.description) } : {}),
+                ...(gs.source ? { source: String(gs.source) } : {}),
+                ...(gs.effects ? { effects: gs.effects } : {}),
+              };
+              const idx = prevStatuses.findIndex((s: any) => s && s.name === statusName);
+              if (idx >= 0) prevStatuses[idx] = nextStatusEntry;
+              else prevStatuses.push(nextStatusEntry);
+
+              item.metadata[INITIATIVE_META_KEY] = {
+                ...prevInitMeta,
+                statuses: prevStatuses,
+              };
+
+              // Apply 5e non-stacking temporary HP immediately when configured
+              const grantedTempHp = Number(gs.effects?.tempHp) || 0;
+              if (grantedTempHp > 0) {
+                const curTempHp = Number(legacyMetadata["temporary health"]) || 0;
+                if (grantedTempHp >= curTempHp) {
+                  legacyMetadata["temporary health"] = grantedTempHp;
+                  legacyMetadata.tempHpSource = statusName;
+                }
+              }
+              const unitLabel = nextStatusEntry.unit === "minute" ? "分" : "輪";
+              grantedNotice = `已獲得限時狀態「${statusName}」(${nextStatusEntry.duration}${unitLabel})${grantedTempHp > 0 ? `，臨時生命 +${grantedTempHp}` : ""}`;
             }
           } else if (data.type === "SELL_RESPONSE") {
             const revenueInCP = Math.round(data.revenue * data.quantity * 100);
@@ -280,13 +346,13 @@ async function startCallbacks() {
           const prefix = `${invKey}_`;
           for (const key of Object.keys(item.metadata)) {
             if (key.startsWith(prefix)) {
-              const idPart = key.slice(prefix.length);
+              const idPart = key.slice(prefix.length).replace(/_p\d+$/, "");
               if (!nextIds.has(idPart)) delete item.metadata[key];
             }
           }
           const stubs: Array<{ id: string }> = [];
           for (const entry of newInventory) {
-            item.metadata[`${invKey}_${entry.id}`] = entry;
+            writeChunkedMetadataValue(item.metadata as Record<string, any>, `${invKey}_${entry.id}`, entry);
             stubs.push({ id: entry.id });
           }
           item.metadata[invKey] = stubs;
@@ -296,6 +362,10 @@ async function startCallbacks() {
           if (legacyMetadata.currency) delete legacyMetadata.currency;
           item.metadata[pluginId] = legacyMetadata;
         });
+
+        if (grantedNotice) {
+          OBR.notification.show(grantedNotice, "SUCCESS").catch(() => {});
+        }
       }
     })
   );
@@ -341,6 +411,7 @@ function getChangedItems(imagesFromCallback: Image[]) {
     if (
       last.scale.x !== current.scale.x ||
       last.scale.y !== current.scale.y ||
+      last.rotation !== current.rotation ||
       (settings.nameTags && last.name !== current.name) ||
       last.position.x !== current.position.x ||
       last.position.y !== current.position.y ||
@@ -362,20 +433,27 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
   const meta = (item.metadata[getPluginId("metadata")] as any) || {};
   const sheetPerm = meta.sheetPermission || "edit";
 
+  const [health, maxHealth, tempHealth, baseArmorClass, statsVisible] = getTokenStats(item);
+  const effectiveAc = computeEffectiveAcForItem(item, baseArmorClass);
+  const isDowned = maxHealth > 0 && health <= 0;
+
   if (role === "PLAYER" && sheetPerm === "hidden") {
-    return [];
+    return isDowned ? [createGrayscaleEffect(item)] : [];
   }
 
   const idealItems: Item[] = [];
   const { origin, bounds } = getOriginAndBounds(settings, item, dpi);
-  const [health, maxHealth, tempHealth, baseArmorClass, statsVisible] = getTokenStats(item);
-  const effectiveAc = computeEffectiveAcForItem(item, baseArmorClass);
 
   const isReadonlyPlayer = role === "PLAYER" && sheetPerm === "readonly";
   const isNameOnlyPlayer = role === "PLAYER" && sheetPerm === "name_only";
   const showExactStats = role === "GM" || (sheetPerm === "edit" && statsVisible);
 
-  if (maxHealth > 0 && !isNameOnlyPlayer) {
+  // When HP reaches 0: hide HP bar and AC shield, and desaturate the token itself to grayscale
+  if (isDowned) {
+    idealItems.push(createGrayscaleEffect(item));
+  }
+
+  if (!isDowned && maxHealth > 0 && !isNameOnlyPlayer) {
     if (isReadonlyPlayer) {
       idealItems.push(...createHealthBar(item, bounds, health, maxHealth, true, origin, "full", 0, health, false));
     } else if (showExactStats) {
@@ -385,7 +463,7 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     }
   }
 
-  if (showExactStats && !isNameOnlyPlayer) {
+  if (!isDowned && showExactStats && !isNameOnlyPlayer) {
     if (effectiveAc > 0) {
       const radius = bounds.width / 2;
       const distanceFromCenter = radius + 12;
@@ -406,7 +484,7 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     }
   }
 
-  if ((showExactStats || isReadonlyPlayer) && !isNameOnlyPlayer) {
+  if (!isDowned && (showExactStats || isReadonlyPlayer) && !isNameOnlyPlayer) {
     if (tempHealth > 0) {
       const radius = bounds.width / 2;
       const distanceFromCenter = radius + 12;
@@ -436,7 +514,7 @@ function generateIdealItems(item: Image, role: "PLAYER" | "GM", dpi: number): It
     let hasBar = false;
     let isShort = false;
 
-    if (maxHealth > 0 && !isHidden && !isNameOnlyPlayer) {
+    if (!isDowned && maxHealth > 0 && !isHidden && !isNameOnlyPlayer) {
       if (isReadonlyPlayer || showExactStats) hasBar = true;
       else if (settings.showBars) { hasBar = true; isShort = true; }
     }
@@ -462,7 +540,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
   if (tokens.length === 0) return;
 
   const allPossibleIds = tokens.flatMap(token => [
-    hpBackgroundId(token.id), hpFillId(token.id), hpTextId(token.id), `${token.id}health-label`, acBackgroundId(token.id), acTextId(token.id), thpBackgroundId(token.id), thpTextId(token.id), getNameTagId(token.id)
+    hpBackgroundId(token.id), hpFillId(token.id), hpTextId(token.id), `${token.id}health-label`, acBackgroundId(token.id), acTextId(token.id), thpBackgroundId(token.id), thpTextId(token.id), getNameTagId(token.id), grayscaleEffectId(token.id)
   ]);
 
   const existingAttachments = await OBR.scene.local.getItems(allPossibleIds);
@@ -475,7 +553,7 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
     const idealItems = generateIdealItems(token, role, dpi);
     const idealMap = new Map(idealItems.map(i => [i.id, i]));
     const tokenPossibleIds = [
-      hpBackgroundId(token.id), hpFillId(token.id), hpTextId(token.id), `${token.id}health-label`, acBackgroundId(token.id), acTextId(token.id), thpBackgroundId(token.id), thpTextId(token.id), getNameTagId(token.id)
+      hpBackgroundId(token.id), hpFillId(token.id), hpTextId(token.id), `${token.id}health-label`, acBackgroundId(token.id), acTextId(token.id), thpBackgroundId(token.id), thpTextId(token.id), getNameTagId(token.id), grayscaleEffectId(token.id)
     ];
 
     for (const id of tokenPossibleIds) {
@@ -525,6 +603,15 @@ async function syncAttachments(tokens: Image[], role: "PLAYER" | "GM", dpi: numb
             i.style = idl.style;
             i.position = idl.position;
             i.visible = idl.visible;
+            i.zIndex = idl.zIndex;
+          } else if (item.type === "EFFECT" && ideal.type === "EFFECT") {
+            const i = item as Effect;
+            const idl = ideal as Effect;
+            i.visible = idl.visible;
+            i.attachedTo = idl.attachedTo;
+            i.sksl = idl.sksl;
+            i.blendMode = idl.blendMode;
+            i.layer = idl.layer;
             i.zIndex = idl.zIndex;
           }
         }

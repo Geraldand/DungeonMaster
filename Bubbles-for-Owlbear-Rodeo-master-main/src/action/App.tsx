@@ -1,8 +1,8 @@
 // File: src/action/App.tsx
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, lazy, Suspense } from "react";
 import OBR from "@owlbear-rodeo/sdk";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import BulkEditor from "./BulkEditor";
+const BulkEditor = lazy(() => import("./BulkEditor"));
 import Token, { Compendium } from "@/metadataHelpers/TokenType";
 import { parseItems } from "@/metadataHelpers/itemMetadataHelpers";
 import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
@@ -42,7 +42,7 @@ import {
   INITIATIVE_METADATA_ID,
 } from "@/characterSheet/SheetComponents";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
-import CharacterSheetApp from "@/characterSheet/CharacterSheetApp";
+const CharacterSheetApp = lazy(() => import("@/characterSheet/CharacterSheetApp"));
 import { cn } from "@/lib/utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Button } from "@/components/ui/button";
@@ -176,7 +176,6 @@ export default function App() {
   useEffect(() => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let isMounted = true;
-    const COMPENDIUM_META_ID = getPluginId("global_compendium");
     const CATEGORIES_META_ID = getPluginId("global_categories");
 
     const loadAllData = async () => {
@@ -256,16 +255,18 @@ export default function App() {
     };
 
     let cleanupFunction: (() => void) | undefined;
+    let unsubReadyFn: (() => void) | undefined;
 
     OBR.onReady(async () => {
       const isSceneReady = await OBR.scene.isReady();
       if (isSceneReady) {
         cleanupFunction = await loadAllData();
       } else {
-        const unsubReady = OBR.scene.onReadyChange(async (ready) => {
+        unsubReadyFn = OBR.scene.onReadyChange(async (ready) => {
           if (ready) {
             cleanupFunction = await loadAllData();
-            unsubReady();
+            unsubReadyFn?.();
+            unsubReadyFn = undefined;
           }
         });
       }
@@ -274,6 +275,7 @@ export default function App() {
     return () => {
       isMounted = false;
       if (timeoutId) clearTimeout(timeoutId);
+      if (unsubReadyFn) unsubReadyFn();
       if (cleanupFunction) cleanupFunction();
     };
   }, []);
@@ -442,28 +444,32 @@ export default function App() {
     };
 
     return (
-      <CharacterSheetApp
-        key={activeTokenId}
-        tokenId={activeTokenId}
-        role={role}
-        sheetTab={sheetTab}
-        setSheetTab={setSheetTab}
-        viewMode={sheetViewMode}
-        setViewMode={setSheetViewMode}
-        onClose={() => {
-          playClickSound();
-          setActiveTokenId(null);
-        }}
-        onPrev={() => handleNavigate("prev")}
-        onNext={() => handleNavigate("next")}
-      />
+      <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-mirage-950 text-xs font-bold text-mirage-400">載入角色卡...</div>}>
+        <CharacterSheetApp
+          key={activeTokenId}
+          tokenId={activeTokenId}
+          role={role}
+          sheetTab={sheetTab}
+          setSheetTab={setSheetTab}
+          viewMode={sheetViewMode}
+          setViewMode={setSheetViewMode}
+          onClose={() => {
+            playClickSound();
+            setActiveTokenId(null);
+          }}
+          onPrev={() => handleNavigate("prev")}
+          onNext={() => handleNavigate("next")}
+        />
+      </Suspense>
     );
   }
 
   if (role === "GM") {
     return (
       <TooltipProvider disableHoverableContent skipDelayDuration={0} delayDuration={400}>
-        <BulkEditor />
+        <Suspense fallback={<div className="h-screen w-full flex items-center justify-center bg-mirage-950 text-xs font-bold text-mirage-400">載入控制台...</div>}>
+          <BulkEditor />
+        </Suspense>
       </TooltipProvider>
     );
   }
@@ -587,7 +593,8 @@ export default function App() {
       t.actions || [],
       t.spells || [],
       Number(meta.exhaustion) || 0,
-      activeCondIds
+      activeCondIds,
+      linkedStatuses
     );
     const effectiveAc = effStats.effectiveAC;
     const hasAcBonus = effectiveAc !== baseAc;

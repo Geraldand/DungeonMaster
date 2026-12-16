@@ -242,7 +242,7 @@ export default function SpellWorkshopModal({
   const [selectedInvItem, setSelectedInvItem] = useState<InventoryItem | null>(null);
   const [autoDetectNotes, setAutoDetectNotes] = useState<string[]>([]);
   const [richEditorOpen, setRichEditorOpen] = useState(false);
-  const [initialized, setInitialized] = useState(false);
+  const initializedRef = useRef(false);
 
   const [form, setForm] = useState<CustomSpell>(() => createBlankSpell(defaultLevel ?? 0));
   const deferredForm = useDeferredValue(form);
@@ -313,14 +313,14 @@ export default function SpellWorkshopModal({
         const parsed = parseItems(items)[0];
         setToken(parsed);
 
-        if (!initialized) {
+        if (!initializedRef.current) {
           const rawMeta = (parsed.item.metadata[PLUGIN_METADATA_ID] as Record<string, any>) || {};
           const unified = getUnifiedSpells(parsed.spells || [], rawMeta.spellbook || []);
           if (spellId) {
             const existing = unified.find(s => s.id === spellId);
             if (existing) loadSpellIntoEditor(existing);
           }
-          setInitialized(true);
+          initializedRef.current = true;
         }
       }
     };
@@ -345,7 +345,7 @@ export default function SpellWorkshopModal({
       unsubRoom();
       unsub();
     };
-  }, [tokenId, spellId, initialized]);
+  }, [tokenId, spellId]);
 
   if (!token) {
     return (

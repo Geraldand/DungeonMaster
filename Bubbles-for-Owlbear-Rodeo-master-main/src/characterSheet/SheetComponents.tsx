@@ -29,7 +29,7 @@ import {
   AOE_SHAPES,
   SPELL_CASTING_TIME_LABELS
 } from "@/constants/dndSettings";
-import { CroppedImage, LightboxOverlay } from "./ImageCropper";
+import { CroppedImage, LightboxOverlay, AdaptiveItemDetailHeader } from "./ImageCropper";
 import { EmbersEffectPicker } from "./EmbersEffectPicker";
 import { RichTextRenderer, stripRichTextFormatting } from "./RichTextSystem";
 import { GLOSSARY_MODAL_ID } from "./GlossaryManagerModal";
@@ -39,7 +39,8 @@ import {
   PassiveBonusRule,
   FormSwitchConfig,
   SpellPrepLimitConfig,
-  ActionSubMode
+  ActionSubMode,
+  StatusMechanicalEffects
 } from "@/metadataHelpers/TokenType";
 import {
   readChunkedMetadataValue,
@@ -1014,10 +1015,13 @@ export const INITIATIVE_METADATA_ID = "com.pretty-initiative/metadata";
 export interface LinkedStatusEntry {
   name: string;
   duration: number;
-  unit?: "rounds" | "minutes" | "hours" | "permanent";
+  unit?: "round" | "rounds" | "minute" | "minutes" | "hour" | "hours" | "permanent";
   tone?: string;
   description?: string;
   conditionId?: string;
+  source?: string;
+  customStatusId?: string;
+  effects?: StatusMechanicalEffects;
 }
 
 export interface IncomingAttackNote {
@@ -1095,7 +1099,10 @@ export function extractLinkedStatuses(item: any): LinkedStatusEntry[] {
       description:
         (typeof st.description === "string" && st.description.trim()) ||
         (condId ? CONDITION_FALLBACK_DESC[condId] : ""),
-      conditionId: condId
+      conditionId: condId,
+      source: typeof st.source === "string" ? st.source : undefined,
+      customStatusId: typeof st.customStatusId === "string" ? st.customStatusId : undefined,
+      effects: st.effects && typeof st.effects === "object" ? st.effects : undefined
     });
   }
 
@@ -1104,9 +1111,72 @@ export function extractLinkedStatuses(item: any): LinkedStatusEntry[] {
 
 export function formatLinkedStatusDuration(st: LinkedStatusEntry): string {
   if (st.duration < 0 || st.unit === "permanent") return "";
-  if (st.unit === "hours") return `${st.duration}時`;
-  if (st.unit === "minutes") return `${st.duration}分`;
+  if (st.unit === "hour" || st.unit === "hours") return `${st.duration}時`;
+  if (st.unit === "minute" || st.unit === "minutes") return `${st.duration}分`;
   return `${st.duration}回`;
+}
+
+const ROLL_EFFECT_TARGET_LABELS: Record<string, string> = {
+  all_d20: "全部檢定",
+  all_attacks: "全部攻擊",
+  melee_attack: "近戰命中",
+  ranged_attack: "遠程命中",
+  spell_attack: "法術命中",
+  all_saves: "全部豁免",
+  all_skills: "全部技能",
+  initiative: "先攻",
+  damage: "全部傷害",
+  melee_damage: "近戰傷害",
+  ranged_damage: "遠程傷害",
+  death_save: "死亡豁免",
+  save_str: "力量豁免",
+  save_dex: "敏捷豁免",
+  save_con: "體質豁免",
+  save_int: "智力豁免",
+  save_wis: "感知豁免",
+  save_cha: "魅力豁免",
+  check_str: "力量檢定",
+  check_dex: "敏捷檢定",
+  check_con: "體質檢定",
+  check_int: "智力檢定",
+  check_wis: "感知檢定",
+  check_cha: "魅力檢定"
+};
+
+export function formatStatusEffectsSummary(
+  effects?: StatusMechanicalEffects,
+  statusName?: string
+): string[] {
+  const tags: string[] = [];
+  if (effects?.acMod) tags.push(`AC ${formatModifier(effects.acMod)}`);
+  if (effects?.speedMod) tags.push(`速度 ${formatModifier(effects.speedMod)}呎`);
+  if (effects?.tempHp && effects.tempHp > 0) tags.push(`臨時HP +${effects.tempHp}`);
+
+  if (Array.isArray(effects?.rollEffects) && effects!.rollEffects.length > 0) {
+    effects!.rollEffects.forEach(ef => {
+      if (!ef?.target) return;
+      const tLabel =
+        ROLL_EFFECT_TARGET_LABELS[ef.target] ||
+        (ef.target.startsWith("skill_") ? SKILLS_INFO[ef.target.slice(6)]?.name || ef.target.slice(6) : ef.target);
+      const parts: string[] = [];
+      if (ef.flatBonus) parts.push(formatModifier(ef.flatBonus));
+      if (ef.bonusDice?.trim()) {
+        const d = ef.bonusDice.trim();
+        parts.push(d.startsWith("+") || d.startsWith("-") ? d : `+${d}`);
+      }
+      if (ef.rollMode === "advantage") parts.push("優勢");
+      if (ef.rollMode === "disadvantage") parts.push("劣勢");
+      if (parts.length > 0) tags.push(`${tLabel} ${parts.join(" ")}`);
+    });
+  } else if (statusName === "祝福") {
+    tags.push("攻擊/豁免 +1d4");
+  } else if (statusName === "詛咒") {
+    tags.push("攻擊/豁免 -1d4");
+  } else if (statusName === "神導術") {
+    tags.push("檢定 +1d4");
+  }
+
+  return tags;
 }
 
 // Derive mechanical rule reminders from active linked statuses
@@ -1258,7 +1328,8 @@ export function computeActivePassiveBonuses(
   actions: CustomAction[] = [],
   spells: CustomSpell[] = [],
   exhaustion: number = 0,
-  activeConditions: string[] = []
+  activeConditions: string[] = [],
+  linkedStatuses: LinkedStatusEntry[] = []
 ): PassiveBonusSummary {
   const exhLevel = Math.max(0, Math.min(6, Number(exhaustion) || 0));
   const exhD20Penalty = exhLevel * 2;
@@ -1539,6 +1610,149 @@ export function computeActivePassiveBonuses(
     }
   }
 
+  // Apply mechanical effects from timed statuses (Shop / Initiative / DM buffs & debuffs)
+  if (Array.isArray(linkedStatuses) && linkedStatuses.length > 0) {
+    linkedStatuses.forEach(st => {
+      const eff = st.effects;
+      if (!eff) return;
+      const dur = formatLinkedStatusDuration(st);
+      const srcLabel = dur ? `${st.name} (${dur})` : st.name;
+
+      if (eff.acMod) {
+        const acDelta = Number(eff.acMod) || 0;
+        if (acDelta !== 0) {
+          totals.ac += acDelta;
+          totals.acSources.push({ label: srcLabel, detail: formatModifier(acDelta) });
+        }
+      }
+      if (eff.speedMod) {
+        const spDelta = Number(eff.speedMod) || 0;
+        if (spDelta !== 0) {
+          totals.speedBonus += spDelta;
+          totals.speedSources.push({ label: srcLabel, detail: `${formatModifier(spDelta)} 呎` });
+        }
+      }
+      if (Array.isArray(eff.rollEffects)) {
+        eff.rollEffects.forEach(re => {
+          if (!re?.target) return;
+          const val = Number(re.flatBonus) || 0;
+          const mode: "none" | "advantage" | "disadvantage" =
+            re.rollMode === "advantage" || re.rollMode === "disadvantage" ? re.rollMode : "none";
+          const isAdv = mode === "advantage";
+          const isDis = mode === "disadvantage";
+          const diceTag = re.bonusDice?.trim()
+            ? re.bonusDice.trim().startsWith("+") || re.bonusDice.trim().startsWith("-")
+              ? re.bonusDice.trim()
+              : `+${re.bonusDice.trim()}`
+            : "";
+          const detail = [formatSourceDetail(val, mode), diceTag].filter(Boolean).join(" ").trim();
+
+          const target = re.target;
+          if (target === "all_d20") {
+            totals.melee_hit += val;
+            totals.ranged_hit += val;
+            totals.initiative += val;
+            totals.all_saves += val;
+            totals.all_skills += val;
+            if (detail) {
+              totals.meleeHitSources.push({ label: srcLabel, detail });
+              totals.rangedHitSources.push({ label: srcLabel, detail });
+              totals.initiativeSources.push({ label: srcLabel, detail });
+              totals.allSaveSources.push({ label: srcLabel, detail });
+              totals.allSkillSources.push({ label: srcLabel, detail });
+            }
+            if (isAdv) {
+              totals.advantageTargets.melee_hit = true;
+              totals.advantageTargets.ranged_hit = true;
+              totals.advantageTargets.initiative = true;
+              totals.advantageTargets.all_saves = true;
+              totals.advantageTargets.all_skills = true;
+            }
+            if (isDis) {
+              totals.disadvantageTargets.melee_hit = true;
+              totals.disadvantageTargets.ranged_hit = true;
+              totals.disadvantageTargets.initiative = true;
+              totals.disadvantageTargets.all_saves = true;
+              totals.disadvantageTargets.all_skills = true;
+            }
+          } else if (target === "all_attacks") {
+            totals.melee_hit += val;
+            totals.ranged_hit += val;
+            if (detail) {
+              totals.meleeHitSources.push({ label: srcLabel, detail });
+              totals.rangedHitSources.push({ label: srcLabel, detail });
+            }
+            if (isAdv) {
+              totals.advantageTargets.melee_hit = true;
+              totals.advantageTargets.ranged_hit = true;
+            }
+            if (isDis) {
+              totals.disadvantageTargets.melee_hit = true;
+              totals.disadvantageTargets.ranged_hit = true;
+            }
+          } else if (target === "melee_attack") {
+            totals.melee_hit += val;
+            if (detail) totals.meleeHitSources.push({ label: srcLabel, detail });
+            if (isAdv) totals.advantageTargets.melee_hit = true;
+            if (isDis) totals.disadvantageTargets.melee_hit = true;
+          } else if (target === "ranged_attack") {
+            totals.ranged_hit += val;
+            if (detail) totals.rangedHitSources.push({ label: srcLabel, detail });
+            if (isAdv) totals.advantageTargets.ranged_hit = true;
+            if (isDis) totals.disadvantageTargets.ranged_hit = true;
+          } else if (target === "damage") {
+            totals.melee_damage += val;
+            totals.ranged_damage += val;
+            if (detail) {
+              totals.meleeDamageSources.push({ label: srcLabel, detail });
+              totals.rangedDamageSources.push({ label: srcLabel, detail });
+            }
+          } else if (target === "melee_damage") {
+            totals.melee_damage += val;
+            if (detail) totals.meleeDamageSources.push({ label: srcLabel, detail });
+          } else if (target === "ranged_damage") {
+            totals.ranged_damage += val;
+            if (detail) totals.rangedDamageSources.push({ label: srcLabel, detail });
+          } else if (target === "initiative") {
+            totals.initiative += val;
+            if (detail) totals.initiativeSources.push({ label: srcLabel, detail });
+            if (isAdv) totals.advantageTargets.initiative = true;
+            if (isDis) totals.disadvantageTargets.initiative = true;
+          } else if (target === "all_saves") {
+            totals.all_saves += val;
+            if (detail) totals.allSaveSources.push({ label: srcLabel, detail });
+            if (isAdv) totals.advantageTargets.all_saves = true;
+            if (isDis) totals.disadvantageTargets.all_saves = true;
+          } else if (target.startsWith("save_")) {
+            const ab = target.slice(5) as "str" | "dex" | "con" | "int" | "wis" | "cha";
+            if (ab in totals.saves) {
+              totals.saves[ab] += val;
+              if (detail) totals.saveSources[ab].push({ label: srcLabel, detail });
+              if (isAdv) totals.advantageTargets.saves[ab] = true;
+              if (isDis) totals.disadvantageTargets.saves[ab] = true;
+            }
+          } else if (target === "all_skills") {
+            totals.all_skills += val;
+            if (detail) totals.allSkillSources.push({ label: srcLabel, detail });
+            if (isAdv) totals.advantageTargets.all_skills = true;
+            if (isDis) totals.disadvantageTargets.all_skills = true;
+          } else if (target.startsWith("skill_")) {
+            const sk = target.slice(6);
+            if (sk) {
+              totals.skills[sk] = (totals.skills[sk] || 0) + val;
+              if (detail) {
+                if (!totals.skillSources[sk]) totals.skillSources[sk] = [];
+                totals.skillSources[sk].push({ label: srcLabel, detail });
+              }
+              if (isAdv) totals.advantageTargets.skills[sk] = true;
+              if (isDis) totals.disadvantageTargets.skills[sk] = true;
+            }
+          }
+        });
+      }
+    });
+  }
+
   // Apply 2024 exhaustion penalties
   if (exhLevel > 0) {
     const exhLabel = `力竭 Lv ${exhLevel}`;
@@ -1569,9 +1783,16 @@ export function computeEffectiveStats(
   actions: CustomAction[] = [],
   spells: CustomSpell[] = [],
   exhaustion: number = 0,
-  activeConditions: string[] = []
+  activeConditions: string[] = [],
+  linkedStatuses: LinkedStatusEntry[] = []
 ): EffectiveStatsResult {
-  const passiveTotals = computeActivePassiveBonuses(actions, spells, exhaustion, activeConditions);
+  const passiveTotals = computeActivePassiveBonuses(
+    actions,
+    spells,
+    exhaustion,
+    activeConditions,
+    linkedStatuses
+  );
   const safeBase = {
     str: baseAbilities?.str ?? 10,
     dex: baseAbilities?.dex ?? 10,
@@ -2075,105 +2296,147 @@ export function SpellDetailContent({
     spell.duration ||
     "瞬間";
 
+  const spellCombatBadges = (showHit || (showDamage && damageLabel)) ? (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+      {showHit &&
+        (spell.level === 0 && !isPreview ? (
+          <button
+            type="button"
+            onClick={() => {
+              playClickSound();
+              rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
+            }}
+            className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-700 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
+          >
+            <HitBadgeIcon />
+            <span>{formatModifier(totalHit)}</span>
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 bg-sky-500/15 text-sky-700 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-xs font-black border border-sky-400/30">
+            <HitBadgeIcon />
+            <span>{formatModifier(totalHit)}</span>
+          </span>
+        ))}
+
+      {showDamage &&
+        damageLabel &&
+        (spell.level === 0 && !isPreview ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (spell.isHealing) playHealingSound();
+              else playClickSound();
+              rollDice(
+                scaledDice || "1d6",
+                dmgFlat,
+                spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
+              );
+            }}
+            className={cn(
+              "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black border hover:brightness-110 outline-none",
+              spell.isHealing
+                ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border-emerald-400/40"
+                : "bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-400/40"
+            )}
+          >
+            {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+            <span>{damageLabel}</span>
+            {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+              <span className="opacity-90 font-bold">
+                {DAMAGE_TYPES[spell.damageType] || spell.damageType}
+              </span>
+            )}
+          </button>
+        ) : (
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black border",
+              spell.isHealing
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border-emerald-400/30"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-200 border-rose-400/30"
+            )}
+          >
+            {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
+            <span>{damageLabel}</span>
+            {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
+              <span className="opacity-90 font-bold">
+                {DAMAGE_TYPES[spell.damageType] || spell.damageType}
+              </span>
+            )}
+          </span>
+        ))}
+    </div>
+  ) : null;
+
+  const spellHeaderNode = (
+    <AdaptiveItemDetailHeader
+      src={spell.imageUrl}
+      alt={spell.name || "法術"}
+      layout={spell.imageLayout || "auto"}
+      onImageClick={
+        !isPreview && onOpenLightbox
+          ? () => {
+              playClickSound();
+              onOpenLightbox();
+            }
+          : undefined
+      }
+      rightAction={
+        onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="關閉"
+            className={cn(
+              "w-8 h-8 rounded-full flex items-center justify-center transition-colors outline-none shrink-0",
+              fullPage
+                ? "bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white"
+                : "bg-black/35 text-gray-300 hover:bg-rose-500 hover:text-white"
+            )}
+          >
+            <Cross2Icon className="size-4" />
+          </button>
+        ) : undefined
+      }
+      titleNode={
+        <h3 className={cn("text-lg sm:text-xl font-black break-words leading-snug", fullPage ? "" : "text-white")}>
+          {spell.name || "未命名法術"}
+        </h3>
+      }
+      metaNode={
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-mirage-500 dark:text-gray-400">
+            <span>{spell.level === 0 ? "戲法" : `${spell.level} 環法術`}</span>
+            {spell.school && spell.school !== "none" && (
+              <>
+                <span>•</span>
+                <span className="text-[#7c3aed] dark:text-[#bb99ff]">
+                  {SPELL_SCHOOLS[spell.school] || spell.school}
+                </span>
+              </>
+            )}
+            {spell.castingTime && (
+              <>
+                <span>•</span>
+                <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getSpellCastingBadge(spell.castingTime))}>
+                  {SPELL_CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
+                </span>
+              </>
+            )}
+          </div>
+          {spellCombatBadges}
+        </div>
+      }
+    />
+  );
+
   const bodySection = (
     <>
-      {spell.imageUrl && (
-        <CroppedImage
-          src={spell.imageUrl}
-          alt={spell.name}
-          crop={spell.imageCrop}
-          onClick={
-            !isPreview && onOpenLightbox
-              ? () => {
-                  playClickSound();
-                  onOpenLightbox();
-                }
-              : undefined
-          }
-          containerClassName={cn(
-            "w-full shrink-0",
-            fullPage
-              ? "h-44 rounded-2xl border border-mirage-200 dark:border-white/10 bg-black/25"
-              : "h-36 bg-[#1e2235] border-b border-white/10"
-          )}
-        />
-      )}
-
-      {/* Combat, Healing, Save DC & Conditions pinned at top */}
-      {(showHit ||
-        showDamage ||
-        spell.hasSaveDc ||
+      {/* Save DC, Ritual & Conditions */}
+      {(spell.hasSaveDc ||
         spell.isRitual ||
         (spell.appliedConditions && spell.appliedConditions.length > 0)) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {showHit &&
-            (spell.level === 0 && !isPreview ? (
-              <button
-                type="button"
-                onClick={() => {
-                  playClickSound();
-                  rollDice("1d20", totalHit, `${spell.name}法術攻擊`);
-                }}
-                className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-700 dark:text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
-              >
-                <HitBadgeIcon />
-                <span>{formatModifier(totalHit)}</span>
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1 bg-sky-500/15 text-sky-700 dark:text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/30">
-                <HitBadgeIcon />
-                <span>{formatModifier(totalHit)}</span>
-              </span>
-            ))}
-
-          {showDamage &&
-            damageLabel &&
-            (spell.level === 0 && !isPreview ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (spell.isHealing) playHealingSound();
-                  else playClickSound();
-                  rollDice(
-                    scaledDice || "1d6",
-                    dmgFlat,
-                    spell.isHealing ? `${spell.name}治療` : `${spell.name}傷害`
-                  );
-                }}
-                className={cn(
-                  "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border hover:brightness-110 outline-none",
-                  spell.isHealing
-                    ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border-emerald-400/40"
-                    : "bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-400/40"
-                )}
-              >
-                {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
-                <span>{damageLabel}</span>
-                {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
-                  <span className="opacity-90 font-bold">
-                    {DAMAGE_TYPES[spell.damageType] || spell.damageType}
-                  </span>
-                )}
-              </button>
-            ) : (
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border",
-                  spell.isHealing
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border-emerald-400/30"
-                    : "bg-rose-500/15 text-rose-700 dark:text-rose-200 border-rose-400/30"
-                )}
-              >
-                {spell.isHealing ? <HealBadgeIcon /> : <DamageBadgeIcon />}
-                <span>{damageLabel}</span>
-                {!spell.isHealing && spell.damageType && spell.damageType !== "none" && (
-                  <span className="opacity-90 font-bold">
-                    {DAMAGE_TYPES[spell.damageType] || spell.damageType}
-                  </span>
-                )}
-              </span>
-            ))}
-
           {spell.hasSaveDc && (
             <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#7c3aed] dark:text-[#d8b4fe] border border-[#bb99ff]/40 text-xs font-black">
               {formatTargetDcInfo(saveDc, spell).pill}
@@ -2282,40 +2545,8 @@ export function SpellDetailContent({
   if (fullPage) {
     return (
       <div className="w-full h-full flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 overflow-hidden">
-        <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-mirage-500 dark:text-mirage-400 mb-0.5">
-              <span>{spell.level === 0 ? "戲法" : `${spell.level} 環法術`}</span>
-              {spell.school && spell.school !== "none" && (
-                <>
-                  <span>•</span>
-                  <span className="text-[#7c3aed] dark:text-[#bb99ff]">
-                    {SPELL_SCHOOLS[spell.school] || spell.school}
-                  </span>
-                </>
-              )}
-              {spell.castingTime && (
-                <>
-                  <span>•</span>
-                  <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getSpellCastingBadge(spell.castingTime))}>
-                    {SPELL_CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
-                  </span>
-                </>
-              )}
-            </div>
-            <h3 className="text-lg font-black break-words">{spell.name || "未命名法術"}</h3>
-          </div>
-
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="關閉"
-              className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none shrink-0"
-            >
-              <Cross2Icon className="size-4" />
-            </button>
-          )}
+        <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800">
+          {spellHeaderNode}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar p-4 flex flex-col gap-3">
@@ -2328,38 +2559,8 @@ export function SpellDetailContent({
   return (
     <div className="w-full flex flex-col rounded-2xl bg-[#2d3143] text-[#f3f4f6] border border-white/15 shadow-2xl overflow-hidden">
       <div className="p-4 sm:p-5 overflow-y-auto editor-scrollbar flex-1 flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-gray-400 mb-0.5">
-              <span>{spell.level === 0 ? "戲法" : `${spell.level} 環法術`}</span>
-              {spell.school && spell.school !== "none" && (
-                <>
-                  <span>•</span>
-                  <span className="text-[#bb99ff]">{SPELL_SCHOOLS[spell.school] || spell.school}</span>
-                </>
-              )}
-              {spell.castingTime && (
-                <>
-                  <span>•</span>
-                  <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getSpellCastingBadge(spell.castingTime))}>
-                    {SPELL_CASTING_TIME_LABELS[spell.castingTime] || spell.castingTime}
-                  </span>
-                </>
-              )}
-            </div>
-            <h3 className="text-xl font-black text-white break-words">
-              {spell.name || "未命名法術"}
-            </h3>
-          </div>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-gray-400 hover:text-white outline-none shrink-0"
-            >
-              <Cross2Icon className="size-4" />
-            </button>
-          )}
+        <div className="border-b border-white/10 pb-3">
+          {spellHeaderNode}
         </div>
 
         {bodySection}
@@ -2534,30 +2735,129 @@ export function ActionDetailContent({
   );
   const extraModes = Array.isArray(act.extraModes) ? act.extraModes : [];
 
-  const bodySection = (
-    <>
-      {act.imageUrl && (
-        <CroppedImage
-          src={act.imageUrl}
-          alt={act.name}
-          crop={act.imageCrop}
-          onClick={
-            !isPreview && onOpenLightbox
-              ? () => {
-                  playClickSound();
-                  onOpenLightbox();
-                }
-              : undefined
-          }
-          containerClassName={cn(
-            "w-full shrink-0",
-            fullPage
-              ? "h-44 rounded-2xl border border-mirage-200 dark:border-white/10 bg-black/25"
-              : "h-36 bg-[#1e2235] border-b border-white/10"
-          )}
-        />
+  const actionCombatBadges = (showHit || showDamage) ? (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+      {showHit && (
+        <button
+          type="button"
+          disabled={isPreview}
+          onClick={() => {
+            playClickSound();
+            rollDice("1d20", totalHit, `${act.name}命中`);
+          }}
+          className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-700 dark:text-sky-200 px-2.5 py-0.5 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
+        >
+          <HitBadgeIcon />
+          <span>{formatModifier(totalHit)}</span>
+        </button>
       )}
 
+      {showDamage && (
+        <button
+          type="button"
+          disabled={isPreview}
+          onClick={() => {
+            playClickSound();
+            const rollTitle =
+              effectKind === "heal"
+                ? `${act.name}治療`
+                : effectKind === "temp_hp"
+                ? `${act.name}臨時生命`
+                : `${act.name}`;
+            rollDice(rawDice || "0", dmgFlat, rollTitle);
+          }}
+          className={cn(
+            "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black border hover:brightness-110 outline-none",
+            effectKind === "heal"
+              ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border-emerald-400/40"
+              : effectKind === "temp_hp"
+              ? "bg-cyan-500/20 text-cyan-700 dark:text-cyan-200 border-cyan-400/40"
+              : "bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-400/40"
+          )}
+        >
+          {effectKind === "heal" ? (
+            <HealBadgeIcon />
+          ) : effectKind === "temp_hp" ? (
+            <ShieldBadgeIcon />
+          ) : (
+            <DamageBadgeIcon />
+          )}
+          <span>{damageLabel}</span>
+          {effectKind === "heal" ? (
+            <span className="opacity-90 font-bold">治療</span>
+          ) : effectKind === "temp_hp" ? (
+            <span className="opacity-90 font-bold">臨時</span>
+          ) : (
+            act.damageType &&
+            act.damageType !== "none" && (
+              <span className="opacity-90 font-bold">
+                {DAMAGE_TYPES[act.damageType] || act.damageType}
+              </span>
+            )
+          )}
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const actionHeaderNode = (
+    <AdaptiveItemDetailHeader
+      src={act.imageUrl}
+      alt={act.name || "動作"}
+      layout={act.imageLayout || "auto"}
+      onImageClick={
+        !isPreview && onOpenLightbox
+          ? () => {
+              playClickSound();
+              onOpenLightbox();
+            }
+          : undefined
+      }
+      rightAction={
+        onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="關閉"
+            className={cn(
+              "w-8 h-8 rounded-full flex items-center justify-center transition-colors outline-none shrink-0",
+              fullPage
+                ? "bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white"
+                : "bg-black/35 text-gray-300 hover:bg-rose-500 hover:text-white"
+            )}
+          >
+            <Cross2Icon className="size-4" />
+          </button>
+        ) : undefined
+      }
+      titleNode={
+        <h3 className={cn("text-lg sm:text-xl font-black break-words leading-snug", fullPage ? "" : "text-white")}>
+          {act.name || "未命名項目"}
+        </h3>
+      }
+      metaNode={
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-mirage-500 dark:text-gray-400">
+            <span>{act.tag || "一般"}</span>
+            <span>•</span>
+            <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getTypeBadge(act.type))}>
+              {ALL_ACTION_TYPES[act.type] || act.type}
+            </span>
+            {weaponCatInfo && (
+              <>
+                <span>•</span>
+                <span className="text-[#7c3aed] dark:text-[#bb99ff]">{weaponCatInfo.label}</span>
+              </>
+            )}
+          </div>
+          {actionCombatBadges}
+        </div>
+      }
+    />
+  );
+
+  const bodySection = (
+    <>
       {hasSpellLikeInfo && (
         <div
           className={cn(
@@ -2595,73 +2895,10 @@ export function ActionDetailContent({
         </div>
       )}
 
-      {(showHit ||
-        showDamage ||
-        (act.hasSaveDc && computedSaveDc > 0) ||
+      {((act.hasSaveDc && computedSaveDc > 0) ||
         act.hasRestTracker ||
         (act.appliedConditions && act.appliedConditions.length > 0)) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {showHit && (
-            <button
-              type="button"
-              disabled={isPreview}
-              onClick={() => {
-                playClickSound();
-                rollDice("1d20", totalHit, `${act.name}命中`);
-              }}
-              className="inline-flex items-center gap-1 bg-sky-500/20 text-sky-700 dark:text-sky-200 px-2.5 py-1 rounded-full text-xs font-black border border-sky-400/40 hover:brightness-110 outline-none"
-            >
-              <HitBadgeIcon />
-              <span>{formatModifier(totalHit)}</span>
-            </button>
-          )}
-
-          {showDamage && (
-            <button
-              type="button"
-              disabled={isPreview}
-              onClick={() => {
-                playClickSound();
-                const rollTitle =
-                  effectKind === "heal"
-                    ? `${act.name}治療`
-                    : effectKind === "temp_hp"
-                    ? `${act.name}臨時生命`
-                    : `${act.name}`;
-                rollDice(rawDice || "0", dmgFlat, rollTitle);
-              }}
-              className={cn(
-                "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black border hover:brightness-110 outline-none",
-                effectKind === "heal"
-                  ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 border-emerald-400/40"
-                  : effectKind === "temp_hp"
-                  ? "bg-cyan-500/20 text-cyan-700 dark:text-cyan-200 border-cyan-400/40"
-                  : "bg-rose-500/20 text-rose-700 dark:text-rose-200 border-rose-400/40"
-              )}
-            >
-              {effectKind === "heal" ? (
-                <HealBadgeIcon />
-              ) : effectKind === "temp_hp" ? (
-                <ShieldBadgeIcon />
-              ) : (
-                <DamageBadgeIcon />
-              )}
-              <span>{damageLabel}</span>
-              {effectKind === "heal" ? (
-                <span className="opacity-90 font-bold">治療</span>
-              ) : effectKind === "temp_hp" ? (
-                <span className="opacity-90 font-bold">臨時</span>
-              ) : (
-                act.damageType &&
-                act.damageType !== "none" && (
-                  <span className="opacity-90 font-bold">
-                    {DAMAGE_TYPES[act.damageType] || act.damageType}
-                  </span>
-                )
-              )}
-            </button>
-          )}
-
           {act.hasSaveDc && computedSaveDc > 0 && (
             <span className="px-2.5 py-1 rounded-full bg-[#bb99ff]/20 text-[#7c3aed] dark:text-[#d8b4fe] border border-[#bb99ff]/40 text-xs font-black">
               {formatTargetDcInfo(computedSaveDc, act).pill}
@@ -2814,34 +3051,8 @@ export function ActionDetailContent({
   if (fullPage) {
     return (
       <div className="w-full h-full flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 overflow-hidden">
-        <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-mirage-500 dark:text-mirage-400 mb-0.5">
-              <span>{act.tag || "一般"}</span>
-              <span>•</span>
-              <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getTypeBadge(act.type))}>
-                {ALL_ACTION_TYPES[act.type] || act.type}
-              </span>
-              {weaponCatInfo && (
-                <>
-                  <span>•</span>
-                  <span className="text-sky-600 dark:text-sky-300">{weaponCatInfo.label}</span>
-                </>
-              )}
-            </div>
-            <h3 className="text-lg font-black break-words">{act.name || "未命名項目"}</h3>
-          </div>
-
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="關閉"
-              className="w-8 h-8 rounded-full bg-mirage-100 dark:bg-mirage-800 hover:bg-rose-500 hover:text-white flex items-center justify-center transition-colors outline-none shrink-0"
-            >
-              <Cross2Icon className="size-4" />
-            </button>
-          )}
+        <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800">
+          {actionHeaderNode}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar p-4 flex flex-col gap-3">
@@ -2854,34 +3065,8 @@ export function ActionDetailContent({
   return (
     <div className="w-full flex flex-col rounded-2xl bg-[#2d3143] text-[#f3f4f6] border border-white/15 shadow-2xl overflow-hidden">
       <div className="p-4 sm:p-5 overflow-y-auto editor-scrollbar flex-1 flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-bold text-gray-400 mb-0.5">
-              <span>{act.tag || "一般"}</span>
-              <span>•</span>
-              <span className={cn("px-2 py-0.2 rounded-full text-[10px]", getTypeBadge(act.type))}>
-                {ALL_ACTION_TYPES[act.type] || act.type}
-              </span>
-              {weaponCatInfo && (
-                <>
-                  <span>•</span>
-                  <span className="text-sky-300">{weaponCatInfo.label}</span>
-                </>
-              )}
-            </div>
-            <h3 className="text-xl font-black text-white break-words">
-              {act.name || "未命名項目"}
-            </h3>
-          </div>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-gray-400 hover:text-white outline-none shrink-0"
-            >
-              <Cross2Icon className="size-4" />
-            </button>
-          )}
+        <div className="border-b border-white/10 pb-3">
+          {actionHeaderNode}
         </div>
 
         {bodySection}

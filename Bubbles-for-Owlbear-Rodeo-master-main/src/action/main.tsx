@@ -4,14 +4,34 @@ import { createRoot, Root } from "react-dom/client";
 import { addThemeToBody } from "@/colorHelpers";
 import "@/index.css";
 
-const App = lazy(() => import("./App"));
-const BG3HotbarApp = lazy(() => import("./BG3HotbarApp"));
-const ActionWorkshopModal = lazy(() => import("@/characterSheet/ActionWorkshopModal"));
-const SpellWorkshopModal = lazy(() => import("@/characterSheet/SpellWorkshopModal"));
-const SpellbookModal = lazy(() => import("@/characterSheet/SpellbookModal"));
-const JournalModal = lazy(() => import("@/characterSheet/JournalModal"));
-const GlossaryManagerModal = lazy(() => import("@/characterSheet/GlossaryManagerModal"));
-const RichTextEditorModal = lazy(() => import("@/characterSheet/RichTextEditorModal"));
+const initialParams = new URLSearchParams(window.location.search);
+const loadApp = () => import("./App");
+const loadHotbar = () => import("./BG3HotbarApp");
+const loadActionWorkshop = () => import("@/characterSheet/ActionWorkshopModal");
+const loadSpellWorkshop = () => import("@/characterSheet/SpellWorkshopModal");
+const loadSpellbook = () => import("@/characterSheet/SpellbookModal");
+const loadJournal = () => import("@/characterSheet/JournalModal");
+const loadGlossary = () => import("@/characterSheet/GlossaryManagerModal");
+const loadRichText = () => import("@/characterSheet/RichTextEditorModal");
+
+// Kick off active route chunk immediately in parallel with OBR.onReady()
+if (initialParams.get("richTextSession")) loadRichText();
+else if (initialParams.get("glossaryModal")) loadGlossary();
+else if (initialParams.get("journalTokenId")) loadJournal();
+else if (initialParams.get("spellbookTokenId")) loadSpellbook();
+else if (initialParams.get("spellWorkshopTokenId")) loadSpellWorkshop();
+else if (initialParams.get("workshopTokenId")) loadActionWorkshop();
+else if (initialParams.get("hotbarTokenId")) loadHotbar();
+else loadApp();
+
+const App = lazy(loadApp);
+const BG3HotbarApp = lazy(loadHotbar);
+const ActionWorkshopModal = lazy(loadActionWorkshop);
+const SpellWorkshopModal = lazy(loadSpellWorkshop);
+const SpellbookModal = lazy(loadSpellbook);
+const JournalModal = lazy(loadJournal);
+const GlossaryManagerModal = lazy(loadGlossary);
+const RichTextEditorModal = lazy(loadRichText);
 
 let root: Root | null = null;
 

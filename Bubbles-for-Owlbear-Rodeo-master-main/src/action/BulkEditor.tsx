@@ -66,7 +66,15 @@ import {
   UploadIcon,
 } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
-import { BookOpenIcon, openGlossaryModal } from "@/characterSheet/SheetComponents";
+import {
+  BookOpenIcon,
+  openGlossaryModal,
+  extractLinkedStatuses,
+  analyzeConditionImpacts,
+  computeEffectiveStats,
+  resolveRollAdvantage,
+} from "@/characterSheet/SheetComponents";
+import { downloadCharacterSheetJson, sanitizeExportFileName } from "@/characterSheet/sheetExport";
 import {
   collectCharacterSheetRoomBackup,
   restoreCharacterSheetRoomBackup,
@@ -159,9 +167,34 @@ function DebouncedWheelInput({
   className?: string;
 }) {
   const [localVal, setLocalVal] = useState(value.toString());
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingValRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
-    setLocalVal(value.toString());
+    if (pendingValRef.current === null) {
+      setLocalVal(value.toString());
+    }
   }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const flush = (fallbackVal?: number) => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const target = fallbackVal !== undefined ? fallbackVal : pendingValRef.current;
+    pendingValRef.current = null;
+    if (target !== null && target !== undefined && target !== value) {
+      onChangeRef.current(target);
+    }
+  };
 
   return (
     <input
@@ -173,16 +206,27 @@ function DebouncedWheelInput({
         if (/^-?\d*$/.test(val)) {
           setLocalVal(val);
           if (val !== "" && val !== "-") {
-            onChange(parseInt(val, 10));
+            const parsed = parseInt(val, 10);
+            pendingValRef.current = parsed;
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => flush(), 250);
           }
         }
       }}
       onBlur={() => {
         if (localVal === "" || localVal === "-") {
           setLocalVal("0");
-          onChange(0);
+          flush(0);
+        } else {
+          flush(parseInt(localVal, 10));
         }
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      onWheel={(e) => (e.target as HTMLInputElement).blur()}
       className={cn(
         "min-w-0 outline-none focus:ring-0 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]",
         className
@@ -421,22 +465,30 @@ export default function BulkEditor() {
     };
 
     let cleanupFunction: (() => void) | undefined;
+    let unsubReadyFn: (() => void) | undefined;
+    let disposed = false;
+
     OBR.onReady(async () => {
+      if (disposed) return;
       const isSceneReady = await OBR.scene.isReady();
+      if (disposed) return;
       if (isSceneReady) {
         cleanupFunction = await loadAllData();
       } else {
-        const unsubReady = OBR.scene.onReadyChange(async (ready) => {
-          if (ready) {
+        unsubReadyFn = OBR.scene.onReadyChange(async (ready) => {
+          if (ready && !disposed) {
             cleanupFunction = await loadAllData();
-            unsubReady();
+            unsubReadyFn?.();
+            unsubReadyFn = undefined;
           }
         });
       }
     });
 
     return () => {
+      disposed = true;
       if (timeoutId) clearTimeout(timeoutId);
+      if (unsubReadyFn) unsubReadyFn();
       if (cleanupFunction) cleanupFunction();
     };
   }, []);
@@ -611,6 +663,29 @@ export default function BulkEditor() {
     );
   };
 
+  const handleBulkExportIndividualSheets = async () => {
+    if (selectedForBulk.size === 0) return;
+    playClickSound();
+    const selectedTokens = tokens.filter((t) => selectedForBulk.has(t.item.id));
+    if (selectedTokens.length === 0) return;
+
+    const nameCounts = new Map<string, number>();
+    for (let idx = 0; idx < selectedTokens.length; idx++) {
+      const tok = selectedTokens[idx];
+      const baseKey = sanitizeExportFileName(
+        getName(tok.item, true) || (tok.item as any).text?.plainText || tok.item.name || "Character"
+      );
+      const count = (nameCounts.get(baseKey) || 0) + 1;
+      nameCounts.set(baseKey, count);
+      downloadCharacterSheetJson(tok, count);
+      if (idx < selectedTokens.length - 1) {
+        await new Promise((r) => window.setTimeout(r, 180));
+      }
+    }
+
+    showToast(`已各自匯出 ${selectedTokens.length} 份角色卡 JSON`);
+  };
+
   const handleApplyBulkEdit = async () => {
     if (selectedForBulk.size === 0) return;
     playClickSound();
@@ -619,15 +694,31 @@ export default function BulkEditor() {
       for (const item of items) {
         const meta = (item.metadata[getPluginId("metadata")] as any) || {};
 
+        if (bulkMaxHp.trim() !== "") meta[MAX_HEALTH_METADATA_ID] = Math.max(0, parseInt(bulkMaxHp) || 0);
+        if (bulkTempHp.trim() !== "") meta[TEMP_HEALTH_METADATA_ID] = Math.max(0, parseInt(bulkTempHp) || 0);
+
         if (bulkHp.trim() !== "") {
           const str = bulkHp.trim();
-          const currentHp = meta[HEALTH_METADATA_ID] !== undefined ? meta[HEALTH_METADATA_ID] : 0;
-          if (str.startsWith("+")) meta[HEALTH_METADATA_ID] = currentHp + (parseInt(str.substring(1)) || 0);
-          else if (str.startsWith("-")) meta[HEALTH_METADATA_ID] = currentHp - (parseInt(str.substring(1)) || 0);
-          else meta[HEALTH_METADATA_ID] = parseInt(str) || 0;
+          const currentHp = Number(meta[HEALTH_METADATA_ID]) || 0;
+          const maxHpVal = Number(meta[MAX_HEALTH_METADATA_ID]) || 0;
+          const currentTemp = Number(meta[TEMP_HEALTH_METADATA_ID]) || 0;
+
+          if (str.startsWith("+")) {
+            const heal = Math.max(0, parseInt(str.substring(1)) || 0);
+            const nextHp = currentHp + heal;
+            meta[HEALTH_METADATA_ID] = maxHpVal > 0 ? Math.min(maxHpVal, nextHp) : nextHp;
+          } else if (str.startsWith("-")) {
+            const dmg = Math.max(0, parseInt(str.substring(1)) || 0);
+            const absorbedByTemp = Math.min(currentTemp, dmg);
+            const remainingDmg = dmg - absorbedByTemp;
+            if (absorbedByTemp > 0) {
+              meta[TEMP_HEALTH_METADATA_ID] = Math.max(0, currentTemp - absorbedByTemp);
+            }
+            meta[HEALTH_METADATA_ID] = Math.max(0, currentHp - remainingDmg);
+          } else {
+            meta[HEALTH_METADATA_ID] = Math.max(0, parseInt(str) || 0);
+          }
         }
-        if (bulkMaxHp.trim() !== "") meta[MAX_HEALTH_METADATA_ID] = parseInt(bulkMaxHp) || 0;
-        if (bulkTempHp.trim() !== "") meta[TEMP_HEALTH_METADATA_ID] = parseInt(bulkTempHp) || 0;
         if (bulkAc.trim() !== "") meta[ARMOR_CLASS_METADATA_ID] = parseInt(bulkAc) || 0;
         if (bulkCategory !== "unchanged") meta.sheetCategory = bulkCategory;
         item.metadata[getPluginId("metadata")] = meta;
@@ -648,7 +739,7 @@ export default function BulkEditor() {
     setSelectedForBulk(new Set());
   };
 
-  // Process bulk initiative roll locally and dispatch directly to the initiative tracker
+  // Process bulk initiative roll locally (including passives, exhaustion & timed statuses) and dispatch to initiative tracker
   const handleBulkInitiative = async () => {
     if (selectedForBulk.size === 0) return;
     playClickSound();
@@ -656,11 +747,40 @@ export default function BulkEditor() {
     await OBR.scene.items.updateItems(Array.from(selectedForBulk), (items) => {
       for (const item of items) {
         const tokenData = tokens.find((t) => t.item.id === item.id);
-        const dexScore = tokenData?.abilities?.dex || 10;
-        const dexMod = Math.floor((dexScore - 10) / 2);
+        const rawMeta = (item.metadata[PLUGIN_METADATA_ID] as any) || {};
+        const linkedStatuses = extractLinkedStatuses(item);
+        const condIds = analyzeConditionImpacts(linkedStatuses).conditionIds;
+        const eff = tokenData
+          ? computeEffectiveStats(
+              tokenData.abilities,
+              tokenData.armorClass,
+              tokenData.actions || [],
+              tokenData.spells || [],
+              Number(rawMeta.exhaustion) || 0,
+              condIds,
+              linkedStatuses
+            )
+          : null;
 
-        const roll = Math.floor(Math.random() * 20) + 1;
-        const total = roll + dexMod;
+        const dexScore = eff ? eff.effectiveAbilities.dex : tokenData?.abilities?.dex || 10;
+        const dexMod = Math.floor((dexScore - 10) / 2);
+        const extraInit = eff ? eff.passiveTotals.initiative : 0;
+        const rollMode = eff
+          ? resolveRollAdvantage(
+              eff.passiveTotals.advantageTargets.initiative,
+              eff.passiveTotals.disadvantageTargets.initiative
+            )
+          : null;
+
+        const r1 = Math.floor(Math.random() * 20) + 1;
+        const r2 = Math.floor(Math.random() * 20) + 1;
+        const dieRoll =
+          rollMode === "ADVANTAGE"
+            ? Math.max(r1, r2)
+            : rollMode === "DISADVANTAGE"
+            ? Math.min(r1, r2)
+            : r1;
+        const total = dieRoll + dexMod + extraInit;
 
         const INITIATIVE_META_ID = "com.pretty-initiative/metadata";
         const initMeta = (item.metadata[INITIATIVE_META_ID] as any) || {
@@ -1629,7 +1749,10 @@ export default function BulkEditor() {
                             title="點擊選取，長按開啟角色卡"
                           >
                             {isBulkEditMode && (
-                              <div className="absolute top-2 left-2 z-10">
+                              <div
+                                className="absolute top-2 left-2 z-10"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <Checkbox
                                   checked={isSelected}
                                   onCheckedChange={() => toggleBulkSelection(t.item.id)}
@@ -1772,6 +1895,16 @@ export default function BulkEditor() {
               className="h-7 px-2.5 rounded-full text-[11px] font-bold bg-mirage-100 dark:bg-mirage-800 hover:bg-mirage-200 dark:hover:bg-mirage-700 text-mirage-600 dark:text-mirage-300 disabled:opacity-35 outline-none transition-colors"
             >
               清編號
+            </button>
+            <button
+              type="button"
+              disabled={selectedForBulk.size === 0}
+              onClick={handleBulkExportIndividualSheets}
+              title="將已勾選的角色分別匯出為獨立 JSON 角色卡"
+              className="h-7 px-2.5 rounded-full text-[11px] font-black bg-[#9c81d8]/20 hover:bg-[#9c81d8]/35 text-[#7c3aed] dark:text-[#bb99ff] border border-[#bb99ff]/40 disabled:opacity-35 outline-none transition-colors inline-flex items-center gap-1"
+            >
+              <DownloadIcon className="size-3" />
+              <span>匯出卡</span>
             </button>
             <button
               type="button"

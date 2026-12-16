@@ -1,8 +1,7 @@
 // File: src/characterSheet/tabs/StatsTab.tsx
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
-import { getMergedArray, readChunkedMetadataValue } from "@/metadataHelpers/metadataHelpers";
-import { getPluginId, PLUGIN_METADATA_ID } from "@/getPluginId";
+import { PLUGIN_METADATA_ID } from "@/getPluginId";
 import { useTokenState, useTokenDispatch } from "../TokenContext";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -11,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { UploadIcon, Cross2Icon, CheckIcon, QuestionMarkCircledIcon } from "@radix-ui/react-icons";
 import { cn } from "@/lib/utils";
 import { rollDice } from "../diceLink";
+import { downloadCharacterSheetJson } from "../sheetExport";
 import {
   playClickSound,
   handleNumberWheel,
@@ -27,7 +27,6 @@ import {
   ConditionBanIcon,
   LanguageBubbleIcon,
   SettingsSliderIcon,
-  getUnifiedSpells,
   ExhaustionFlameIcon,
   DiceD20Icon
 } from "../SheetComponents";
@@ -159,7 +158,8 @@ export default function StatsTab() {
     token.actions || [],
     token.spells || [],
     exhaustion,
-    activeConditions
+    activeConditions,
+    linkedStatuses
   );
   const { effectiveAbilities, overriddenAbilities, passiveTotals, activeForm } = effectiveStats;
 
@@ -487,76 +487,7 @@ export default function StatsTab() {
 
   const handleExport = () => {
     playClickSound();
-
-    const trackers = getMergedArray<any>(token.item, getPluginId("trackers"), "trackers");
-    const journalCards = getMergedArray<any>(token.item, getPluginId("journalCards"), "journalCards");
-    const rawPortraitGallery =
-      readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitGallery")) ??
-      rawMetadata.portraitGallery;
-    const portraitGallery = Array.isArray(rawPortraitGallery) ? rawPortraitGallery : [];
-    const rawPortraitLore =
-      readChunkedMetadataValue<unknown>(token.item.metadata, getPluginId("portraitLore")) ??
-      rawMetadata.portraitLore;
-    const portraitLore = typeof rawPortraitLore === "string" ? rawPortraitLore : "";
-
-    const dataToExport = {
-      abilities: token.abilities,
-      saves: token.saves,
-      skills: token.skills,
-      actions: (token.actions || []).map(act =>
-        act.isFormActive ? { ...act, isFormActive: false, activeFormId: "" } : act
-      ),
-      spells: getUnifiedSpells(token.spells || [], rawMetadata.spellbook || []),
-      health: token.health,
-      maxHealth: token.maxHealth,
-      tempHealth: token.tempHealth,
-      armorClass: token.armorClass,
-      level: token.level,
-      spellcastingAbility: token.spellcastingAbility,
-      spellSlots: token.spellSlots,
-      characterTraits: traits,
-
-      spellThemeOverride: token.spellThemeOverride,
-      spellFrameStyle: rawMetadata.spellFrameStyle || "modern",
-      spellPrepLimit: rawMetadata.spellPrepLimit,
-      spellLoadouts: rawMetadata.spellLoadouts,
-      pactMagic: rawMetadata.pactMagic,
-      inventory: token.inventory,
-      currency: token.currency,
-      extradimensionalCategories: rawMetadata.extradimensionalCategories || [],
-      trackers: trackers,
-      journalCards: journalCards,
-
-      xp: rawMetadata.xp || 0,
-      exhaustion: rawMetadata.exhaustion || 0,
-      deathSaves: rawMetadata.deathSaves || { successes: 0, failures: 0 },
-      hitDiceType: rawMetadata.hitDiceType || "d8",
-      currentHitDice: rawMetadata.currentHitDice !== undefined ? rawMetadata.currentHitDice : token.level,
-      heroicInspiration: rawMetadata.heroicInspiration || false,
-      roleplayAnchors: rawMetadata.roleplayAnchors,
-      portraitGallery: portraitGallery,
-      portraitLore: portraitLore,
-      revealedInfo: rawMetadata.revealedInfo || [],
-      hiddenTags: rawMetadata.hiddenTags || [],
-      sheetCategory: rawMetadata.sheetCategory,
-      sheetPermission: rawMetadata.sheetPermission,
-      inventoryTheme: rawMetadata.inventoryTheme,
-      tempHpSource: rawMetadata.tempHpSource,
-
-      actionOrder: token.actionOrder,
-      tagOrder: token.tagOrder,
-      deletedDefaults: token.deletedDefaults
-    };
-
-    const blob = new Blob([JSON.stringify(dataToExport, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(token.item as any).text?.plainText || token.item.name || "Character"}_Sheet.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadCharacterSheetJson(token);
   };
 
   const displayedSkillGroups =

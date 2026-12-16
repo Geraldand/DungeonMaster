@@ -4,6 +4,7 @@ import {
   Item,
   Vector2,
   buildCurve,
+  buildEffect,
   buildLabel,
   buildShape,
   buildText,
@@ -334,6 +335,35 @@ export const acBackgroundId = (itemId: string) => `${itemId}-ac-background`;
 export const thpTextId = (itemId: string) => `${itemId}-temp-hp-text`;
 export const thpBackgroundId = (itemId: string) =>
   `${itemId}-temp-hp-background`;
+export const grayscaleEffectId = (itemId: string) =>
+  `${itemId}-zero-hp-grayscale`;
+
+const GRAYSCALE_SKSL = `
+uniform float2 size;
+half4 main(float2 coord) {
+  float2 safeSize = max(size, float2(1.0, 1.0));
+  float2 p = coord / safeSize - float2(0.5, 0.5);
+  float d = length(p);
+  float mask = 1.0 - smoothstep(0.47, 0.50, d);
+  return half4(0.5 * mask, 0.5 * mask, 0.5 * mask, mask);
+}
+`;
+
+/** Attachment saturation-blend shader turning a 0-HP token grayscale without obscuring name tags or map corners */
+export function createGrayscaleEffect(item: Item): Item {
+  return buildEffect()
+    .id(grayscaleEffectId(item.id))
+    .effectType("ATTACHMENT")
+    .blendMode("SATURATION")
+    .sksl(GRAYSCALE_SKSL)
+    .layer("ATTACHMENT")
+    .zIndex(500)
+    .attachedTo(item.id)
+    .locked(LOCKED)
+    .disableHit(DISABLE_HIT)
+    .visible(item.visible)
+    .build();
+}
 
 // Item Id utilities
 export function addAllExtensionAttachmentsToArray(
@@ -344,6 +374,7 @@ export function addAllExtensionAttachmentsToArray(
   addArmorAttachmentsToArray(array, itemId);
   addTempHealthAttachmentsToArray(array, itemId);
   addNameTagAttachmentsToArray(array, itemId);
+  array.push(grayscaleEffectId(itemId));
 }
 
 export function addHealthAttachmentsToArray(array: any[], itemId: string) {

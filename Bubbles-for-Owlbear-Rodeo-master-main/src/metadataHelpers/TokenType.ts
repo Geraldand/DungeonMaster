@@ -3,6 +3,42 @@ import { Item } from "@owlbear-rodeo/sdk";
 
 export type ActionType = "action" | "bonus_action" | "reaction" | "feature" | "free_action" | "note";
 
+export type ItemImageLayout = "auto" | "icon" | "banner";
+
+export interface StatusRollEffect {
+  target: string;
+  flatBonus?: number;
+  bonusDice?: string;
+  rollMode?: "advantage" | "disadvantage" | "none";
+}
+
+export interface StatusMechanicalEffects {
+  rollEffects?: StatusRollEffect[];
+  acMod?: number;
+  speedMod?: number;
+  tempHp?: number;
+}
+
+export interface AbilityScores {
+  str: number;
+  dex: number;
+  con: number;
+  int: number;
+  wis: number;
+  cha: number;
+}
+
+export interface SaveProficiencies {
+  str: boolean;
+  dex: boolean;
+  con: boolean;
+  int: boolean;
+  wis: boolean;
+  cha: boolean;
+}
+
+export type SkillProficiencies = Record<string, number>;
+
 export type BonusTargetType =
   | "melee_hit"
   | "ranged_hit"
@@ -131,6 +167,7 @@ export interface CustomAction {
   tag: string;
   imageUrl?: string;
   imageCrop?: { x: number; y: number; scale: number };
+  imageLayout?: ItemImageLayout;
   isFavorite?: boolean;
   isHidden?: boolean;
   isWeapon?: boolean;
@@ -222,6 +259,7 @@ export interface CustomSpell {
   description: string;
   imageUrl?: string;
   imageCrop?: { x: number; y: number; scale: number };
+  imageLayout?: ItemImageLayout;
 
   preparedState?: "unprepared" | "prepared" | "always";
   isHidden?: boolean;
@@ -280,6 +318,7 @@ export interface InventoryItem {
   name: string;
   imageUrl?: string;
   imageCrop?: { x: number; y: number; scale: number };
+  imageLayout?: ItemImageLayout;
   quantity: number;
   weight: number;
   cost?: number;

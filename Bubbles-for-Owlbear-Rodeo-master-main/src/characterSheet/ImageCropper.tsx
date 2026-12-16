@@ -51,8 +51,10 @@ export function compressImageFile(
           canvas.height = Math.max(32, Math.round(targetH));
           const ctx = canvas.getContext("2d");
           if (!ctx) return (ev.target?.result as string) || "";
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          return canvas.toDataURL("image/jpeg", q);
+          const webp = canvas.toDataURL("image/webp", q);
+          return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", q);
         };
 
         let curW = w;
@@ -81,11 +83,12 @@ export function compressImageFile(
   });
 }
 
-// Render cropped image according to focal coordinates and scale
+// Render cropped or contained image according to focal coordinates and scale
 export function CroppedImage({
   src,
   alt = "",
   crop,
+  objectFit = "cover",
   containerClassName = "",
   imgClassName = "",
   onClick,
@@ -94,6 +97,7 @@ export function CroppedImage({
   src: string;
   alt?: string;
   crop?: ImageCrop;
+  objectFit?: "cover" | "contain";
   containerClassName?: string;
   imgClassName?: string;
   onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
@@ -103,6 +107,7 @@ export function CroppedImage({
   const x = typeof safeCrop.x === "number" ? safeCrop.x : 50;
   const y = typeof safeCrop.y === "number" ? safeCrop.y : 50;
   const scale = typeof safeCrop.scale === "number" && safeCrop.scale >= 1 ? safeCrop.scale : 1;
+  const isContain = objectFit === "contain";
 
   return (
     <div
@@ -114,15 +119,164 @@ export function CroppedImage({
         src={src}
         alt={alt}
         draggable={false}
-        style={{
-          objectPosition: `${x}% ${y}%`,
-          transform: `scale(${scale})`,
-          transformOrigin: `${x}% ${y}%`
-        }}
-        className={`w-full h-full object-cover select-none ${
+        style={
+          isContain
+            ? undefined
+            : {
+                objectPosition: `${x}% ${y}%`,
+                transform: `scale(${scale})`,
+                transformOrigin: `${x}% ${y}%`
+              }
+        }
+        className={`w-full h-full ${isContain ? "object-contain" : "object-cover"} select-none ${
           onClick ? "transition-transform duration-200 hover:brightness-110" : ""
         } ${imgClassName}`}
       />
+    </div>
+  );
+}
+
+export type AdaptiveImageLayout = "auto" | "icon" | "banner";
+
+const imageAspectCache = new Map<string, number>();
+
+/** Detects whether an item image is a 1:1 icon (ratio 0.78–1.28) or wider/taller artwork */
+export function useResolvedItemImageMode(
+  src?: string,
+  layout: AdaptiveImageLayout = "auto"
+): "icon" | "banner" {
+  const [ratio, setRatio] = useState<number | null>(() =>
+    src ? imageAspectCache.get(src) ?? null : null
+  );
+
+  useEffect(() => {
+    if (!src || layout !== "auto") return;
+    const cached = imageAspectCache.get(src);
+    if (cached !== undefined) {
+      setRatio(cached);
+      return;
+    }
+    let cancelled = false;
+    const probe = new window.Image();
+    probe.onload = () => {
+      if (cancelled) return;
+      const w = probe.naturalWidth || 1;
+      const h = probe.naturalHeight || 1;
+      const r = w / h;
+      imageAspectCache.set(src, r);
+      setRatio(r);
+    };
+    probe.onerror = () => {
+      if (!cancelled) setRatio(1);
+    };
+    probe.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src, layout]);
+
+  if (layout === "icon") return "icon";
+  if (layout === "banner") return "banner";
+  if (ratio === null) return "icon";
+  return ratio >= 0.78 && ratio <= 1.28 ? "icon" : "banner";
+}
+
+/**
+ * Adaptive detail header for items, spells, and actions:
+ * - 1:1 icon artwork renders on the left next to title & tags (RPG item panel style)
+ * - Non-square / wide / tall artwork renders full uncropped above (object-contain)
+ */
+export function AdaptiveItemDetailHeader({
+  src,
+  alt,
+  layout = "auto",
+  titleNode,
+  metaNode,
+  rightAction,
+  onImageClick,
+  iconSizeClass = "w-20 h-20"
+}: {
+  src?: string;
+  alt: string;
+  layout?: AdaptiveImageLayout;
+  titleNode: React.ReactNode;
+  metaNode?: React.ReactNode;
+  rightAction?: React.ReactNode;
+  onImageClick?: () => void;
+  iconSizeClass?: string;
+}) {
+  const mode = useResolvedItemImageMode(src, layout);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
+  if (!src || imgFailed) {
+    return (
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+          {titleNode}
+          {metaNode}
+        </div>
+        {rightAction && <div className="shrink-0">{rightAction}</div>}
+      </div>
+    );
+  }
+
+  if (mode === "icon") {
+    return (
+      <div className="flex items-start gap-3.5 min-w-0">
+        <div
+          onClick={onImageClick}
+          title="點擊檢視完整圖片"
+          className={`${iconSizeClass} shrink-0 flex items-center justify-center rounded-xl transition-transform duration-150 ${
+            onImageClick ? "cursor-zoom-in hover:scale-[1.04]" : ""
+          }`}
+        >
+          <img
+            src={src}
+            alt={alt}
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            className="w-full h-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)] select-none"
+          />
+        </div>
+        <div className="flex-1 min-w-0 flex flex-col gap-1.5 pt-0.5">
+          {titleNode}
+          {metaNode}
+        </div>
+        {rightAction && <div className="shrink-0">{rightAction}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3 min-w-0">
+      <div className="relative">
+        <div
+          onClick={onImageClick}
+          title="點擊檢視完整圖片"
+          className={`w-full max-h-60 rounded-2xl flex items-center justify-center overflow-hidden bg-black/20 p-1.5 ${
+            onImageClick ? "cursor-zoom-in group" : ""
+          }`}
+        >
+          <img
+            src={src}
+            alt={alt}
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            className="max-w-full max-h-56 w-auto h-auto object-contain rounded-xl transition-transform duration-200 group-hover:scale-[1.01] select-none"
+          />
+        </div>
+        {rightAction && (
+          <div className="absolute top-2 right-2 z-10">{rightAction}</div>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5 min-w-0">
+        {titleNode}
+        {metaNode}
+      </div>
     </div>
   );
 }
@@ -451,14 +605,18 @@ export function LightboxOverlay({
             className="max-w-full max-h-full object-contain rounded-xl"
           />
 
-          {/* Visual-novel style fixed-height translucent dark lore overlay */}
+          {/* Visual-novel style translucent dark gradient backdrop for readable lore text */}
           {trimmedDescription && !hideLoreBox && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               onWheel={(e) => e.stopPropagation()}
-              className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/95 via-black/82 to-transparent pt-10 pb-3.5 px-5"
+              style={{
+                background:
+                  "linear-gradient(to top, rgba(6,8,15,0.92) 0%, rgba(6,8,15,0.74) 64%, rgba(6,8,15,0.34) 85%, rgba(6,8,15,0) 100%)"
+              }}
+              className="absolute bottom-0 inset-x-0 z-20 pt-14 pb-4 px-5"
             >
-              <div className="max-w-[720px] mx-auto h-[112px] overflow-y-auto editor-scrollbar pr-1.5 text-[14px] leading-relaxed text-gray-100 whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-text">
+              <div className="max-w-[720px] mx-auto h-[112px] overflow-y-auto editor-scrollbar pr-1.5 text-[14px] leading-relaxed text-gray-100 whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-text drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
                 {trimmedDescription}
               </div>
             </div>

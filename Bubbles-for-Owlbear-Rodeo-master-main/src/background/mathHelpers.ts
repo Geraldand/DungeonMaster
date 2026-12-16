@@ -190,7 +190,7 @@ function drawArc(
 }
 
 export function getOriginAndBounds(
-  settings: Settings,
+  _settings: Settings,
   image: Image,
   dpi: number,
 ) {

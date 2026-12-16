@@ -32,8 +32,34 @@ export interface EmbersCatalogPayload {
   assetLocation: string;
 }
 
-// Keep a module-level cache so opening editors does not re-fetch every time
-let cachedEmbersCatalog: EmbersCatalogPayload | null = null;
+// Keep module-level + sessionStorage cache so opening workshops does not wait on bridge every time
+const EMBERS_CATALOG_CACHE_KEY = "obr_sheet_embers_catalog_cache_v1";
+const EMBERS_CATALOG_TTL_MS = 90_000;
+let cachedEmbersCatalog: EmbersCatalogPayload | null = (() => {
+  try {
+    const raw = sessionStorage.getItem(EMBERS_CATALOG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.ts && Date.now() - parsed.ts < EMBERS_CATALOG_TTL_MS && parsed.data) {
+      return parsed.data as EmbersCatalogPayload;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+})();
+
+function persistEmbersCatalogCache(data: EmbersCatalogPayload) {
+  cachedEmbersCatalog = data;
+  try {
+    sessionStorage.setItem(
+      EMBERS_CATALOG_CACHE_KEY,
+      JSON.stringify({ ts: Date.now(), data })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 function playLightClick() {
   try {
@@ -56,7 +82,7 @@ export function fetchEmbersCatalogFromBridge(
       settled = true;
       window.clearTimeout(timer);
       unsub();
-      if (result) cachedEmbersCatalog = result;
+      if (result) persistEmbersCatalogCache(result);
       resolve(result);
     };
 

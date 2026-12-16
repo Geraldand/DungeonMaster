@@ -55,6 +55,7 @@ import {
   CroppedImage,
   ImageCropper,
   LightboxOverlay,
+  AdaptiveItemDetailHeader,
   DEFAULT_IMAGE_CROP,
   compressImageFile
 } from "../ImageCropper";
@@ -148,7 +149,8 @@ const SortableInventoryItem = React.memo(function SortableInventoryItem({
           src={item.imageUrl}
           alt={item.name}
           crop={item.imageCrop}
-          containerClassName="w-11 h-11 rounded-xl shrink-0 border border-mirage-200 dark:border-white/15 bg-black/25"
+          objectFit="contain"
+          containerClassName="w-11 h-11 rounded-xl shrink-0"
         />
       )}
 
@@ -957,20 +959,10 @@ export default function InventoryTab() {
       {inspectingEntry &&
         createPortal(
           <div className="fixed inset-0 z-[180] flex flex-col bg-mirage-50 dark:bg-mirage-950 text-mirage-900 dark:text-mirage-50 animate-in fade-in duration-150">
-            <div className="shrink-0 px-4 py-3 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <span className="text-[11px] font-bold text-mirage-500 dark:text-mirage-400 block mb-0.5">
-                  {inspectingCategoryLabel}
-                </span>
-                <h3
-                  className={cn(
-                    "text-lg font-black break-words",
-                    RARITY_COLORS[inspectingEntry.rarity || "none"] || RARITY_COLORS.none
-                  )}
-                >
-                  {inspectingEntry.name}
-                </h3>
-              </div>
+            <div className="shrink-0 px-4 py-2.5 bg-white dark:bg-mirage-900 border-b border-mirage-200 dark:border-mirage-800 flex items-center justify-between gap-2">
+              <span className="text-xs font-black text-mirage-500 dark:text-mirage-400 truncate">
+                {inspectingCategoryLabel}
+              </span>
 
               <div className="flex items-center gap-1.5 shrink-0">
                 {!isReadOnly && (
@@ -1019,46 +1011,56 @@ export default function InventoryTab() {
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto editor-scrollbar [scrollbar-gutter:stable] p-4 flex flex-col gap-3.5">
-              {inspectingEntry.imageUrl && (
-                <CroppedImage
+              <div className="rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 p-3.5 shadow-sm">
+                <AdaptiveItemDetailHeader
                   src={inspectingEntry.imageUrl}
                   alt={inspectingEntry.name}
-                  crop={inspectingEntry.imageCrop}
-                  title="點擊檢視完整圖片"
-                  onClick={() => {
-                    playClickSound();
-                    setLightboxImage({
-                      src: inspectingEntry.imageUrl!,
-                      title: inspectingEntry.name
-                    });
-                  }}
-                  containerClassName="w-full h-48 rounded-2xl border border-mirage-200 dark:border-white/10 bg-black/25 shrink-0"
-                />
-              )}
-
-              <div className="flex flex-wrap items-center justify-center gap-2 py-2.5 px-3 rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200 dark:border-mirage-800 text-xs font-bold text-center shadow-sm">
-                <span
-                  className={
-                    RARITY_COLORS[inspectingEntry.rarity || "none"] || RARITY_COLORS.none
+                  layout={inspectingEntry.imageLayout || "auto"}
+                  onImageClick={
+                    inspectingEntry.imageUrl
+                      ? () => {
+                          playClickSound();
+                          setLightboxImage({
+                            src: inspectingEntry.imageUrl!,
+                            title: inspectingEntry.name
+                          });
+                        }
+                      : undefined
                   }
-                >
-                  稀有度：{RARITY_LABELS[inspectingEntry.rarity || "none"]}
-                </span>
-                <span className="opacity-40">|</span>
-                <span className="text-amber-600 dark:text-amber-400">
-                  價值：{Number(inspectingEntry.cost || 0).toFixed(2)} GP
-                </span>
-                <span className="opacity-40">|</span>
-                <span>重量：{inspectingEntry.weight || 0} lb</span>
-                <span className="opacity-40">|</span>
-                <span>數量：{inspectingEntry.quantity || 1}</span>
-                {(inspectingEntry.isExtradimensional ||
-                  extradimensionalCategories.includes(inspectingEntry.category)) && (
-                  <>
-                    <span className="opacity-40">|</span>
-                    <span className="text-[#7c3aed] dark:text-[#d8b4fe]">異次元免計重</span>
-                  </>
-                )}
+                  titleNode={
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3
+                        className={cn(
+                          "text-lg font-black break-words leading-tight",
+                          RARITY_COLORS[inspectingEntry.rarity || "none"] || RARITY_COLORS.none
+                        )}
+                      >
+                        {inspectingEntry.name}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full bg-mirage-100 dark:bg-mirage-800 text-[10px] font-bold text-mirage-500 dark:text-mirage-300">
+                        {RARITY_LABELS[inspectingEntry.rarity || "none"]}
+                      </span>
+                    </div>
+                  }
+                  metaNode={
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-mirage-500 dark:text-mirage-300">
+                      <span className="text-amber-600 dark:text-amber-400">
+                        {Number(inspectingEntry.cost || 0).toFixed(2)} GP
+                      </span>
+                      <span className="opacity-40">•</span>
+                      <span>{inspectingEntry.weight || 0} lb</span>
+                      <span className="opacity-40">•</span>
+                      <span>x{inspectingEntry.quantity || 1}</span>
+                      {(inspectingEntry.isExtradimensional ||
+                        extradimensionalCategories.includes(inspectingEntry.category)) && (
+                        <>
+                          <span className="opacity-40">•</span>
+                          <span className="text-[#7c3aed] dark:text-[#d8b4fe]">異次元</span>
+                        </>
+                      )}
+                    </div>
+                  }
+                />
               </div>
 
               <div className="rounded-2xl bg-white dark:bg-mirage-900 border border-mirage-200/80 dark:border-mirage-800 p-4 shadow-sm">
@@ -1275,6 +1277,7 @@ function SimpleItemForm({ initialData, defaultCategory, onSave, onCancel }: any)
     description: "",
     imageUrl: "",
     imageCrop: { ...DEFAULT_IMAGE_CROP },
+    imageLayout: "auto",
     ...initialData
   });
 
@@ -1632,12 +1635,43 @@ function SimpleItemForm({ initialData, defaultCategory, onSave, onCancel }: any)
             </div>
 
             {form.imageUrl ? (
-              <ImageCropper
-                src={form.imageUrl}
-                crop={form.imageCrop}
-                aspectClassName="h-52"
-                onChange={nextCrop => setForm({ ...form, imageCrop: nextCrop })}
-              />
+              <>
+                <div className="flex items-center justify-between gap-2 bg-white dark:bg-mirage-900 px-3 py-2 rounded-2xl border border-mirage-200 dark:border-mirage-800">
+                  <span className="text-[11px] font-black text-mirage-500">顯示排版</span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: "auto", label: "自動判斷" },
+                        { id: "icon", label: "左側圖示" },
+                        { id: "banner", label: "完整預覽" }
+                      ] as const
+                    ).map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          playClickSound();
+                          setForm({ ...form, imageLayout: opt.id });
+                        }}
+                        className={cn(
+                          "px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors outline-none",
+                          (form.imageLayout || "auto") === opt.id
+                            ? "bg-[#bb99ff] text-slate-950"
+                            : "bg-mirage-100 dark:bg-mirage-800 text-mirage-500 hover:text-white"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <ImageCropper
+                  src={form.imageUrl}
+                  crop={form.imageCrop}
+                  aspectClassName="h-52"
+                  onChange={nextCrop => setForm({ ...form, imageCrop: nextCrop })}
+                />
+              </>
             ) : (
               <div className="w-full h-48 rounded-2xl bg-white dark:bg-mirage-900 border border-dashed border-mirage-300 dark:border-mirage-800 flex flex-col items-center justify-center text-mirage-400 text-xs font-bold gap-2">
                 <ImageIcon className="size-6 opacity-40" />

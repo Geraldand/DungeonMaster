@@ -255,7 +255,7 @@ export default function ActionWorkshopModal({
   const [openSection, setOpenSection] = useState<"combat" | "bonuses" | "forms" | "image">("combat");
   const [selectedInvItem, setSelectedInvItem] = useState<InventoryItem | null>(null);
   const [autoDetectNotes, setAutoDetectNotes] = useState<string[]>([]);
-  const [initialized, setInitialized] = useState(false);
+  const initializedRef = useRef(false);
 
   const [conditionPickerOpen, setConditionPickerOpen] = useState(false);
   const [editingFormModal, setEditingFormModal] = useState<FormSwitchConfig | null>(null);
@@ -339,7 +339,7 @@ export default function ActionWorkshopModal({
         const parsed = parseItems(items)[0];
         setToken(parsed);
 
-        if (!initialized) {
+        if (!initializedRef.current) {
           if (actionId) {
             const allActions = [...DEFAULT_ACTIONS, ...parsed.actions];
             const existing = allActions.find(a => a.id === actionId);
@@ -347,7 +347,7 @@ export default function ActionWorkshopModal({
               loadActionIntoEditor(existing, parsed.inventory || []);
             }
           }
-          setInitialized(true);
+          initializedRef.current = true;
         }
       }
     };
@@ -372,7 +372,7 @@ export default function ActionWorkshopModal({
       unsubRoom();
       unsub();
     };
-  }, [tokenId, actionId, initialized]);
+  }, [tokenId, actionId]);
 
   if (!token) {
     return (

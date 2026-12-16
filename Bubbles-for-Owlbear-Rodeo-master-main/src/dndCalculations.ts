@@ -9,7 +9,7 @@ export const SKILL_DEFINITIONS: Record<string, { name: string; ability: keyof Ab
   history: { name: "歷史 (History)", ability: "int" },
   insight: { name: "洞悉 (Insight)", ability: "wis" },
   intimidation: { name: "威嚇 (Intimidation)", ability: "cha" },
-  investigation: { name: "調查 (Investigation)", ability: "int text" },
+  investigation: { name: "調查 (Investigation)", ability: "int" },
   medicine: { name: "醫藥 (Medicine)", ability: "wis" },
   nature: { name: "自然 (Nature)", ability: "int" },
   perception: { name: "察覺 (Perception)", ability: "wis" },
